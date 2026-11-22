@@ -1,0 +1,241 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { NEEDS_ACTION_SET } from './classifier.js';
+
+/**
+ * Resolve the SQLite database path.
+ */
+export function resolveDbPath(explicitPath) {
+  if (explicitPath) return path.resolve(explicitPath);
+  if (process.env.PRPULSE_DB) return path.resolve(process.env.PRPULSE_DB);
+  return path.join(os.homedir(), '.prpulse', 'prpulse.db');
+}
+
+/**
+ * Open (and initialize if needed) the prpulse SQLite database.
+ */
+export function openDatabase(dbPath) {
+  const resolved = resolveDbPath(dbPath);
+  if (resolved !== ':memory:') {
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  }
+
+  const db = new DatabaseSync(resolved);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+
+    CREATE TABLE IF NOT EXISTS pull_requests (
+      id TEXT PRIMARY KEY,
+      repo TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      url TEXT NOT NULL,
+      author TEXT,
+      head_ref TEXT,
+      base_ref TEXT,
+      is_draft INTEGER NOT NULL DEFAULT 0,
+      mergeable TEXT,
+      merge_state_status TEXT,
+      review_decision TEXT,
+      classification TEXT NOT NULL,
+      priority INTEGER NOT NULL,
+      local_path TEXT,
+      local_branch TEXT,
+      reasons_json TEXT NOT NULL,
+      failing_checks_json TEXT NOT NULL,
+      unresolved_threads_json TEXT NOT NULL,
+      raw_json TEXT NOT NULL,
+      updated_at TEXT,
+      synced_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_pull_requests_priority
+      ON pull_requests (priority, updated_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_pull_requests_number
+      ON pull_requests (number);
+
+    CREATE TABLE IF NOT EXISTS sync_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      author TEXT NOT NULL,
+      projects_dir TEXT NOT NULL,
+      pr_count INTEGER NOT NULL,
+      synced_at TEXT NOT NULL
+    );
+  `);
+
+  return db;
+}
+
+/**
+ * Atomically replace stored open PRs with the latest sync snapshot.
+ */
+export function replaceOpenPrs(db, records, syncMeta) {
+  const syncedAt = syncMeta.syncedAt || new Date().toISOString();
+  const insertPr = db.prepare(`
+    INSERT INTO pull_requests (
+      id, repo, number, title, url, author, head_ref, base_ref,
+      is_draft, mergeable, merge_state_status, review_decision,
+      classification, priority, local_path, local_branch,
+      reasons_json, failing_checks_json, unresolved_threads_json,
+      raw_json, updated_at, synced_at
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?,
+      ?, ?, ?
+    )
+  `);
+
+  const insertSync = db.prepare(`
+    INSERT INTO sync_runs (author, projects_dir, pr_count, synced_at)
+    VALUES (?, ?, ?, ?)
+  `);
+
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM pull_requests');
+    for (const r of records) {
+      insertPr.run(
+        r.id,
+        r.repo,
+        r.number,
+        r.title,
+        r.url,
+        r.author || null,
+        r.headRef || null,
+        r.baseRef || null,
+        r.isDraft ? 1 : 0,
+        r.mergeable || null,
+        r.mergeStateStatus || null,
+        r.reviewDecision || null,
+        r.classification,
+        r.priority,
+        r.localPath || null,
+        r.localBranch || null,
+        JSON.stringify(r.reasons || []),
+        JSON.stringify(r.failingChecks || []),
+        JSON.stringify(r.unresolvedThreads || []),
+        JSON.stringify(r.raw || {}),
+        r.updatedAt || null,
+        syncedAt
+      );
+    }
+
+    insertSync.run(
+      syncMeta.author || '@me',
+      syncMeta.projectsDir || '',
+      records.length,
+      syncedAt
+    );
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function hydrateRow(row) {
+  return {
+    id: row.id,
+    repo: row.repo,
+    number: row.number,
+    title: row.title,
+    url: row.url,
+    author: row.author,
+    headRef: row.head_ref,
+    baseRef: row.base_ref,
+    isDraft: Boolean(row.is_draft),
+    mergeable: row.mergeable,
+    mergeStateStatus: row.merge_state_status,
+    reviewDecision: row.review_decision,
+    classification: row.classification,
+    priority: row.priority,
+    localPath: row.local_path,
+    localBranch: row.local_branch,
+    reasons: JSON.parse(row.reasons_json || '[]'),
+    failingChecks: JSON.parse(row.failing_checks_json || '[]'),
+    unresolvedThreads: JSON.parse(row.unresolved_threads_json || '[]'),
+    raw: JSON.parse(row.raw_json || '{}'),
+    updatedAt: row.updated_at,
+    syncedAt: row.synced_at,
+  };
+}
+
+/**
+ * List stored PRs sorted by priority and recency.
+ */
+export function listPrs(db, { needsAction = false } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT * FROM pull_requests ORDER BY priority ASC, updated_at DESC, repo ASC, number ASC`
+    )
+    .all();
+
+  const hydrated = rows.map(hydrateRow);
+  if (!needsAction) return hydrated;
+  return hydrated.filter((pr) => NEEDS_ACTION_SET.has(pr.classification));
+}
+
+/**
+ * Find a single PR by URL, owner/repo#number, or PR number.
+ */
+export function findPr(db, identifier) {
+  const query = String(identifier || '').trim();
+  if (!query) {
+    throw new Error('PR identifier is required (number, owner/repo#number, or URL).');
+  }
+
+  // Match URL
+  if (/^https?:\/\//i.test(query)) {
+    const normalizedUrl = query.replace(/\/+$/, '');
+    const rows = db
+      .prepare(`SELECT * FROM pull_requests WHERE rtrim(url, '/') = ?`)
+      .all(normalizedUrl);
+    if (rows.length === 1) return hydrateRow(rows[0]);
+    if (rows.length === 0) {
+      throw new Error(`No synced PR found matching URL: ${query}`);
+    }
+    return hydrateRow(rows[0]);
+  }
+
+  // Match owner/repo#number
+  const repoNumMatch = query.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
+  if (repoNumMatch) {
+    const id = `${repoNumMatch[1]}#${repoNumMatch[2]}`;
+    const row = db
+      .prepare(`SELECT * FROM pull_requests WHERE lower(id) = lower(?)`)
+      .get(id);
+    if (!row) {
+      throw new Error(`No synced PR found matching ${id}`);
+    }
+    return hydrateRow(row);
+  }
+
+  // Match #number or number
+  const numMatch = query.match(/^#?(\d+)$/);
+  if (numMatch) {
+    const num = Number.parseInt(numMatch[1], 10);
+    const rows = db
+      .prepare(`SELECT * FROM pull_requests WHERE number = ? ORDER BY repo ASC`)
+      .all(num);
+    if (rows.length === 0) {
+      throw new Error(`No synced PR found with number #${num}`);
+    }
+    if (rows.length > 1) {
+      const repos = rows.map((r) => r.id).join(', ');
+      throw new Error(
+        `Multiple PRs match #${num} (${repos}). Specify owner/repo#${num} or the full PR URL.`
+      );
+    }
+    return hydrateRow(rows[0]);
+  }
+
+  throw new Error(
+    `Invalid PR identifier "${query}". Use a PR number, owner/repo#number, or PR URL.`
+  );
+}
