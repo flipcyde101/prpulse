@@ -97,7 +97,7 @@ export function formatBriefText(brief) {
   lines.push('');
 
   lines.push('## Workspace & Branches');
-  if (brief.headOid) lines.push('Synced Head Commit: ' + brief.headOid);
+  if (brief.headOid) lines.push(`Synced Head Commit: ${brief.headOid}`);
   lines.push(`Local Path: ${brief.localPath || '(not found locally)'}`);
   lines.push(`Head Branch: ${brief.branches.head || 'unknown'}`);
   lines.push(`Base Branch: ${brief.branches.base || 'unknown'}`);
@@ -131,13 +131,14 @@ export function formatBriefText(brief) {
     if (!receipts.length) lines.push('No imported runs for this synced head.');
     for (const receipt of receipts) {
       const latest = receipt.latestForScope ? ' (latest in scope)' : '';
-      const failure = receipt.failureStage ? ', ' + receipt.failureStage.toLowerCase() : '';
+      const failure = receipt.failureStage ? `, ${receipt.failureStage.toLowerCase()}` : '';
       const counts = Object.entries(receipt.counts).filter(([, value]) => value !== null)
-        .map(([kind, value]) => value + ' ' + kind);
-      const summary = ['build ' + receipt.buildStatus + failure, 'tests ' + receipt.testStatus, ...counts];
+        .map(([kind, value]) => `${value} ${kind}`);
+      const summary = [`build ${receipt.buildStatus}${failure}`, `tests ${receipt.testStatus}`, ...counts];
       const scope = [receipt.scope.profile, receipt.scope.runner, ...receipt.scope.namedFiles].filter(Boolean);
-      lines.push('- ' + receipt.requestId + ' [' + scope.join(', ') + ']' + latest + ', ' +
-        summary.join(', ') + ' at ' + receipt.finishedAt + ' (' + receipt.buildUrl + ')');
+      lines.push(
+        `- ${receipt.requestId} [${scope.join(', ')}]${latest}, ${summary.join(', ')} at ${receipt.finishedAt} (${receipt.buildUrl})`
+      );
     }
     lines.push('');
   }

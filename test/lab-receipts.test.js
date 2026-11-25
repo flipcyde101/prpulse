@@ -124,6 +124,10 @@ it('joins the exact SHA and upstream PR while preserving GitHub CI state', async
   assert.deepEqual((await lab.briefs('fork/widget#42')).labReceipts, []);
   const list = await lab.cli('list', '--json');
   assert.equal(JSON.parse(list.stdout).find((r) => r.url === PR).labReceipts[0].buildId, BUILD);
+  const table = await lab.cli('list');
+  assert.match(table.stdout, /LAB TESTS/);
+  assert.match(table.stdout, /Upstream\/Widget\s+CI_RED\s+PASS/);
+  assert.match(table.stdout, /fork\/widget\s+CI_RED\s+-/);
 
   lab.syncHead(NEXT);
   assert.deepEqual((await lab.briefs()).labReceipts, []);
@@ -173,6 +177,14 @@ it('keeps attempts and scopes separate, and reports a setup failure without a te
   assert.deepEqual(attempts[0].nativeTestExits, []);
   assert.equal(attempts[0].counts.passed, null);
   assert.deepEqual(attempts[2].scope.namedFiles, ['test/cli.test.js']);
+  const text = await lab.cli('brief', 'upstream/widget#42');
+  assert.equal(text.exit, 0, text.stderr);
+  assert.ok(text.stdout.includes('Synced Head Commit: ' + HEAD));
+  assert.match(text.stdout, /\(latest in scope\), build FAILURE, setup, tests UNKNOWN at /);
+  assert.match(text.stdout, /build SUCCESS, tests PASS, 12 passed, 1 skipped at /);
+  assert.ok(text.stdout.includes(attempts[0].buildUrl));
+  assert.ok(text.stdout.includes('[node24, node, test/cli.test.js]'));
+  assert.doesNotMatch(text.stdout, /null (?:passed|failed|skipped)/);
 });
 
 it('rejects inconsistent pins and rolls back a batch with a conflicting build identity', async (t) => {
