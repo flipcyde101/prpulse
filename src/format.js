@@ -10,11 +10,13 @@ export function formatPrTable(prs) {
     return 'No matching pull requests found. Run `prpulse sync` to fetch open PRs.';
   }
 
-  const headers = ['PR', 'REPO', 'CLASSIFICATION', 'LOCAL PATH', 'URL'];
+  const headers = ['PR', 'REPO', 'CLASSIFICATION', 'LAB TESTS', 'LOCAL PATH', 'URL'];
   const rows = prs.map((pr) => [
     `#${pr.number}`,
     pr.repo,
     pr.classification,
+    (pr.labReceipts || []).filter((receipt) => receipt.latestForScope)
+      .map((receipt) => receipt.testStatus).join(', ') || '-',
     pr.localPath || '-',
     pr.url,
   ]);

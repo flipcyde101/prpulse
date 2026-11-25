@@ -25,6 +25,43 @@ prpulse brief owner/repo#42
 prpulse brief https://github.com/owner/repo/pull/42 --json
 ```
 
+## Lab test receipts
+
+Import completed, reviewed Google Cloud test lab runs by directory name. Use the
+same SQLite database for `sync`, `lab-import`, `list`, and `brief`.
+
+```powershell
+$env:PRPULSE_DB = '.\prpulse.db'
+$labDir = '.\path\to\test-lab'
+prpulse lab-import --lab-dir $labDir 2026-11-24-widget-42-linux-aaaaaaa
+prpulse sync
+prpulse list --json
+prpulse brief 'upstream/widget#42' --json
+```
+
+The importer takes the upstream repository and PR number from `queue.json`.
+It verifies the full commit, tree and test command against the pinned request
+under `requests/` and any paired request under the run directory. It accepts
+both terminal-result receipt formats and approved corrections with a
+`cloud-final-receipt.json`, `request-APPROVED.json`, and
+`submission-observation.json`. Import the original run before or in the same
+batch as its correction. Reimporting an identical build is safe. A conflicting
+build ID rolls back the batch.
+
+The `list --json` and `brief --json` records include `headOid` and `labReceipts`.
+Each receipt has the pinned `commit`, `testedCommit` when there is a native
+result, `buildId`, `buildUrl`, `buildStatus`, `testStatus`, `failureStage`,
+`nativeTestExits`, `counts`, `finishedAt`, and `scope`. The scope has a
+profile, known runner and named test files when available, plus fingerprints of
+the full command and pinned inputs. Attempts are ordered by completion time.
+`latestForScope` identifies the newest attempt for each scope on the synced
+head. `previousBuildId` links a correction to the original attempt.
+
+After a new `sync`, earlier-head receipts stay in SQLite and disappear from the
+current PR view. A setup or source failure has an unknown native test result.
+Lab evidence covers its selected suite. GitHub CI and review classifications
+continue to use GitHub data.
+
 ## Classifications
 
 1. `NEEDS_REWORK`: `CHANGES_REQUESTED` review decision or unresolved review threads

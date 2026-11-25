@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { normalizeCommit } from './lab-receipts.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -13,6 +14,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       isDraft
       updatedAt
       headRefName
+      headRefOid
       baseRefName
       mergeable
       mergeStateStatus
@@ -164,6 +166,7 @@ export async function fetchPrDetails(
     url: pr.url || '',
     author: pr.author?.login || null,
     headRef: pr.headRefName || null,
+    headOid: normalizeCommit(pr.headRefOid),
     baseRef: pr.baseRefName || null,
     isDraft: Boolean(pr.isDraft),
     mergeable: pr.mergeable || 'UNKNOWN',
