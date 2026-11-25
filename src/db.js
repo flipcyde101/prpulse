@@ -124,6 +124,20 @@ export function saveLabReceipts(db, receipts) {
   }
 }
 
+/** Read the receipt store without sync, schema initialization, or a write transaction. */
+export function listLabReceipts(dbPath) {
+  const db = new DatabaseSync(resolveDbPath(dbPath), { readOnly: true });
+  try {
+    const rows = db.prepare(
+      'SELECT receipt_json FROM lab_receipts ORDER BY finished_at DESC, build_id LIMIT 10001'
+    ).all();
+    if (rows.length > 10000) throw new Error('Lab receipt store exceeds the export limit.');
+    return rows.map((row) => JSON.parse(row.receipt_json));
+  } finally {
+    db.close();
+  }
+}
+
 function labReceiptsForHead(db, repo, number, headOid) {
   if (!headOid) return [];
   const rows = db.prepare(

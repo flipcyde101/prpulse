@@ -37,6 +37,7 @@ prpulse lab-import --lab-dir $labDir 2026-11-24-widget-42-linux-aaaaaaa
 prpulse sync
 prpulse list --json
 prpulse brief 'upstream/widget#42' --json
+prpulse lab-list --json
 ```
 
 The importer takes the upstream repository and PR number from `queue.json`.
@@ -56,6 +57,8 @@ profile, known runner and named test files when available, plus fingerprints of
 the full command and pinned inputs. Attempts are ordered by completion time.
 `latestForScope` identifies the newest attempt for each scope on the synced
 head. `previousBuildId` links a correction to the original attempt.
+
+The `lab-list --json` command reads every stored build from an existing database. Consumers join that export to their current GitHub snapshot by PR and head. The command works without a GitHub sync and leaves the database in place.
 
 After a new `sync`, earlier-head receipts stay in SQLite and disappear from the
 current PR view. A setup or source failure has an unknown native test result.
