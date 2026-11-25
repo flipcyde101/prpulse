@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { buildBrief, formatBriefText } from './brief.js';
-import { findPr, listPrs, openDatabase, saveLabReceipts } from './db.js';
+import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
 import { readLabReceipts } from './lab-receipts.js';
 import { DEFAULT_AUTHOR, DEFAULT_PROJECTS_DIR, syncPrs } from './sync.js';
@@ -17,6 +17,7 @@ Usage:
   prpulse list [options]                 Print prioritized table of synced PRs
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
   prpulse lab-import <run-name...>       Import verified terminal lab receipts
+  prpulse lab-list --json                Read stored receipts without syncing GitHub
 
 Commands & Options:
   sync
@@ -38,6 +39,10 @@ Commands & Options:
     --lab-dir <dir>        Lab directory containing queue.json, requests, and runs
     --db <path>            Override SQLite database path
     --json                 Output import counts as JSON
+
+  lab-list
+    --db <path>            Read an existing SQLite database
+    --json                 Output verified receipts as JSON
 
 Global Options:
   -h, --help               Show this help message
@@ -98,6 +103,14 @@ export async function runCli(
       } finally {
         db.close();
       }
+      return 0;
+    }
+
+    if (command === 'lab-list') {
+      if (rest.length || !values.json) {
+        throw new Error('Usage: prpulse lab-list --json [--db <path>]');
+      }
+      stdout.write(JSON.stringify(listLabReceipts(values.db), null, 2) + '\n');
       return 0;
     }
 

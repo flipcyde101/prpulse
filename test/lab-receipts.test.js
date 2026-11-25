@@ -100,8 +100,50 @@ async function fixture(t) {
     assert.equal(out.exit, 0, out.stderr);
     return JSON.parse(out.stdout);
   };
-  return { pin, focused, add, ingest, syncHead, briefs, cli, write };
+  return { pin, focused, add, ingest, syncHead, briefs, cli, write, dbPath };
 }
+
+
+it('reads the verified build store without a PR sync and leaves the database unchanged', async (t) => {
+  const lab = await fixture(t);
+  assert.match((await lab.cli('lab-list')).stderr, /Usage:/);
+  assert.match((await lab.cli('lab-list', 'unexpected', '--json')).stderr, /Usage:/);
+  const missing = await lab.cli('lab-list', '--json');
+  assert.equal(missing.exit, 1);
+  await assert.rejects(fs.stat(lab.dbPath), { code: 'ENOENT' });
+
+  await lab.add('first-run', receipt(lab.pin));
+  const imported = await lab.ingest('first-run');
+  assert.equal(imported.exit, 0, imported.stderr);
+  const before = await fs.readFile(lab.dbPath);
+  const result = await lab.cli('lab-list', '--json');
+  assert.equal(result.exit, 0, result.stderr);
+  const rows = JSON.parse(result.stdout);
+  assert.deepEqual(rows.map(({ repo, number, commit, buildId }) => [repo, number, commit, buildId]), [
+    ['upstream/widget', 42, HEAD, BUILD],
+  ]);
+  assert.deepEqual(await fs.readFile(lab.dbPath), before);
+});
+
+it('exports the configured receipt limit and rejects a partial export', async (t) => {
+  const lab = await fixture(t);
+  const db = openDatabase(lab.dbPath);
+  const insert = db.prepare("INSERT INTO lab_receipts VALUES (?, 'acme/widget', 1, ?, ?, '{}')");
+  try {
+    db.exec('BEGIN');
+    for (let i = 0; i < 10000; i += 1) insert.run(String(i), HEAD, FINISH);
+    db.exec('COMMIT');
+    const list = await lab.cli('lab-list', '--json');
+    assert.equal(list.exit, 0, list.stderr);
+    assert.equal(JSON.parse(list.stdout).length, 10000);
+    insert.run('more', HEAD, FINISH);
+    const overflow = await lab.cli('lab-list', '--json');
+    assert.equal(overflow.exit, 1);
+    assert.match(overflow.stderr, /limit/);
+  } finally {
+    db.close();
+  }
+});
 
 it('joins the exact SHA and upstream PR while preserving GitHub CI state', async (t) => {
   const lab = await fixture(t);
