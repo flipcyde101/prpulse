@@ -64,7 +64,7 @@ None
 
 (Brief trimmed: URL, branch lines and the review comment bodies are omitted, and names are placeholders.)
 
-The output above was recorded with v0.1.0. Unreleased changes on `main` make `list` print a `Cached snapshot` line first and add `LAB TESTS`, `EVIDENCE` and `CHECKOUT MATCH` columns, and make `brief` suggest checks to run on GitHub instead of git commands. See [Classifications](#classifications) for the stricter `READY` rule.
+The output above was recorded with v0.1.0. Since 0.2.0, `list` prints a `Cached snapshot` line first and adds `LAB TESTS`, `EVIDENCE` and `CHECKOUT MATCH` columns, and `brief` suggests checks to run on GitHub instead of git commands. See [Classifications](#classifications) for the stricter `READY` rule.
 
 ## Install
 

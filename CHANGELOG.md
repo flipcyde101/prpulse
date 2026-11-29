@@ -4,7 +4,9 @@ All notable changes to prpulse are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-Reconciles local work from 2026-11-22 (backed up as `work/backup-20261129/prpulse-local`) with the 0.1.0 release.
+## [0.2.0] - 2026-11-29
+
+Stricter readiness and evidence completeness.
 
 ### Changed
 - `READY` is stricter. A PR is `READY` only when GitHub reports `MERGEABLE` and `CLEAN`, it is not a draft, the review decision is `APPROVED` or absent, and check and review thread evidence is complete for the PR head. Anything less is `WAITING`, with a reason.
@@ -46,5 +48,6 @@ First public release.
 - This changelog and a launch post draft (`docs/launch-draft.md`).
 - `lab-import`, `lab-list` and `actions-evidence` (merged from `work/factory-exact-ci-20261128`, which includes `work/factory-receipt-readback`).
 
-[Unreleased]: https://github.com/flipcyde101/prpulse/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/flipcyde101/prpulse/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/flipcyde101/prpulse/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/flipcyde101/prpulse/releases/tag/v0.1.0
