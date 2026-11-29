@@ -54,6 +54,8 @@ describe('cli', () => {
     const repoDir = path.join(projectsDir, 'demo');
     await fs.mkdir(path.join(repoDir, '.git'), { recursive: true });
     const dbPath = path.join(root, 'prpulse.db');
+    const headOid = 'a'.repeat(40);
+    const pageInfo = { hasNextPage: false };
 
     const execGh = async (args) => {
       if (args[0] === 'search') {
@@ -90,9 +92,11 @@ describe('cli', () => {
                 number: 7,
                 title: 'Fix CI',
                 url: 'https://github.com/acme/demo/pull/7',
+                state: 'OPEN',
                 isDraft: false,
                 headRefName: 'fix/ci',
-                headRefOid: 'a'.repeat(40),
+                headRefOid: headOid,
+                headRepository: { nameWithOwner: 'acme/demo' },
                 baseRefName: 'main',
                 mergeable: 'MERGEABLE',
                 mergeStateStatus: 'UNSTABLE',
@@ -100,15 +104,17 @@ describe('cli', () => {
                 commits: {
                   nodes: [
                     {
-                      commit: {
-                        statusCheckRollup: {
-                          contexts: {
-                            nodes: [
+                        commit: {
+                          oid: headOid,
+                          statusCheckRollup: {
+                            contexts: {
+                              pageInfo,
+                              nodes: [
                               {
                                 __typename: 'CheckRun',
                                 name: 'build',
                                 status: 'COMPLETED',
-                                conclusion: 'FAILURE',
+                                conclusion: 'CANCELLED',
                                 detailsUrl: 'https://github.com/acme/demo/runs/7',
                               },
                             ],
@@ -118,7 +124,7 @@ describe('cli', () => {
                     },
                   ],
                 },
-                reviewThreads: { nodes: [] },
+                reviewThreads: { nodes: [], pageInfo },
               },
             },
           },
@@ -131,14 +137,17 @@ describe('cli', () => {
               number: 8,
               title: 'Ready PR',
               url: 'https://github.com/acme/demo/pull/8',
+              state: 'OPEN',
               isDraft: false,
               headRefName: 'feat/ready',
+              headRefOid: 'b'.repeat(40),
+              headRepository: { nameWithOwner: 'acme/demo' },
               baseRefName: 'main',
               mergeable: 'MERGEABLE',
               mergeStateStatus: 'CLEAN',
               reviewDecision: 'APPROVED',
-              commits: { nodes: [] },
-              reviewThreads: { nodes: [] },
+              commits: { nodes: [{ commit: { oid: 'b'.repeat(40), statusCheckRollup: null } }] },
+              reviewThreads: { nodes: [], pageInfo },
             },
           },
         },
@@ -147,6 +156,7 @@ describe('cli', () => {
 
     const execGit = async (args) => {
       if (args[0] === 'remote') return 'origin\thttps://github.com/acme/demo.git (fetch)\n';
+      if (args[0] === 'rev-parse' && args[1] === '--verify') return `${headOid}\n`;
       if (args[0] === 'rev-parse') return 'fix/ci\n';
       if (args[0] === 'for-each-ref') return 'fix/ci\nmain\n';
       return '';
@@ -171,6 +181,8 @@ describe('cli', () => {
     assert.equal(code2, 0);
     assert.match(out2.text(), /#7/);
     assert.match(out2.text(), /CI_RED/);
+    assert.match(out2.text(), /exact-head/);
+    assert.match(out2.text(), /cached snapshot/i);
     assert.doesNotMatch(out2.text(), /#8/);
 
     // 3. list --json
@@ -181,6 +193,7 @@ describe('cli', () => {
     assert.equal(code3, 0);
     const parsedList = JSON.parse(out3.text());
     assert.equal(parsedList.length, 2);
+    assert.equal(parsedList.find((pr) => pr.number === 8).classification, 'READY');
 
     // 4. brief 7 --json
     const out4 = createStreamCapture();
@@ -194,7 +207,9 @@ describe('cli', () => {
     assert.deepEqual(brief.labReceipts, []);
     assert.equal(brief.localPath, repoDir);
     assert.equal(brief.branches.branchMatches, true);
+    assert.equal(brief.branches.checkoutMatch, 'exact-head');
     assert.equal(brief.failingChecks[0].name, 'build');
+    assert.equal(brief.failingChecks[0].conclusion, 'CANCELLED');
   });
 
   it('contains zero em dashes (U+2014) in any project file', async () => {

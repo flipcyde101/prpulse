@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { NEEDS_ACTION_SET } from './classifier.js';
+import { CLASSIFICATIONS, NEEDS_ACTION_SET, PRIORITY_ORDER } from './classifier.js';
 import { normalizeCommit } from './lab-receipts.js';
 
 /**
@@ -203,6 +203,17 @@ export function replaceOpenPrs(db, records, syncMeta) {
   try {
     db.exec('DELETE FROM pull_requests');
     for (const r of records) {
+      // Keep additive evidence in the existing JSON column. No schema migration is needed.
+      const snapshot = {
+        headRepo: r.headRepo || null,
+        headOid: r.headOid || null,
+        localHeadOid: r.localHeadOid || null,
+        checkoutMatch: r.checkoutMatch || null,
+        checksComplete: r.checksComplete === true,
+        reviewThreadsComplete: r.reviewThreadsComplete === true,
+        evidenceIssues: r.evidenceIssues || [],
+        pendingChecks: r.pendingChecks || [],
+      };
       insertPr.run(
         r.id,
         r.repo,
@@ -223,7 +234,11 @@ export function replaceOpenPrs(db, records, syncMeta) {
         JSON.stringify(r.reasons || []),
         JSON.stringify(r.failingChecks || []),
         JSON.stringify(r.unresolvedThreads || []),
-        JSON.stringify(r.headOid == null ? r.raw || {} : { ...r.raw, headOid: r.headOid }),
+        JSON.stringify({
+          ...r.raw,
+          ...(r.headOid == null ? {} : { headOid: r.headOid }),
+          _prpulse: snapshot,
+        }),
         r.updatedAt || null,
         syncedAt
       );
@@ -244,8 +259,15 @@ export function replaceOpenPrs(db, records, syncMeta) {
 }
 
 function hydrateRow(db, row) {
-  const raw = JSON.parse(row.raw_json || '{}');
-  const headOid = normalizeCommit(raw.headOid ?? raw._prpulse?.headOid);
+  const { _prpulse: snapshot, ...raw } = JSON.parse(row.raw_json || '{}');
+  const headOid = normalizeCommit(raw.headOid ?? snapshot?.headOid);
+  const checksComplete = snapshot?.checksComplete === true;
+  const reviewThreadsComplete = snapshot?.reviewThreadsComplete === true;
+  const evidenceIssues = snapshot?.evidenceIssues || ['Legacy snapshot: evidence completeness unknown'];
+  const unverifiedReady = row.classification === CLASSIFICATIONS.READY && (
+    !checksComplete || !reviewThreadsComplete || evidenceIssues.length > 0
+  );
+  const classification = unverifiedReady ? CLASSIFICATIONS.WAITING : row.classification;
   return {
     id: row.id,
     repo: row.repo,
@@ -254,19 +276,28 @@ function hydrateRow(db, row) {
     url: row.url,
     author: row.author,
     headRef: row.head_ref,
+    headRepo: snapshot?.headRepo || null,
     headOid,
     baseRef: row.base_ref,
-    isDraft: Boolean(row.is_draft),
+    isDraft: raw.isDraft === null ? null : Boolean(row.is_draft),
     mergeable: row.mergeable,
     mergeStateStatus: row.merge_state_status,
     reviewDecision: row.review_decision,
-    classification: row.classification,
-    priority: row.priority,
+    classification,
+    priority: unverifiedReady ? PRIORITY_ORDER[classification] : row.priority,
     localPath: row.local_path,
     localBranch: row.local_branch,
-    reasons: JSON.parse(row.reasons_json || '[]'),
+    localHeadOid: snapshot?.localHeadOid || null,
+    checkoutMatch: snapshot?.checkoutMatch || (row.local_path ? 'unverified' : null),
+    reasons: unverifiedReady
+      ? ['Cached readiness could not be verified; run prpulse sync']
+      : JSON.parse(row.reasons_json || '[]'),
     failingChecks: JSON.parse(row.failing_checks_json || '[]'),
+    pendingChecks: snapshot?.pendingChecks || [],
     unresolvedThreads: JSON.parse(row.unresolved_threads_json || '[]'),
+    checksComplete,
+    reviewThreadsComplete,
+    evidenceIssues,
     raw,
     labReceipts: labReceiptsForHead(db, row.repo, row.number, headOid),
     updatedAt: row.updated_at,
@@ -280,11 +311,11 @@ function hydrateRow(db, row) {
 export function listPrs(db, { needsAction = false } = {}) {
   const rows = db
     .prepare(
-      `SELECT * FROM pull_requests ORDER BY priority ASC, updated_at DESC, repo ASC, number ASC`
+      `SELECT * FROM pull_requests ORDER BY updated_at DESC, repo ASC, number ASC`
     )
     .all();
 
-  const hydrated = rows.map((row) => hydrateRow(db, row));
+  const hydrated = rows.map((row) => hydrateRow(db, row)).sort((a, b) => a.priority - b.priority);
   if (!needsAction) return hydrated;
   return hydrated.filter((pr) => NEEDS_ACTION_SET.has(pr.classification));
 }
