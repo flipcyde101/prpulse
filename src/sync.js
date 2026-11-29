@@ -32,11 +32,20 @@ export async function syncPrs({
 
   const records = [];
   const countsByClassification = {};
+  let skippedClosedCount = 0;
+  let partialCount = 0;
 
   for (const summary of openPrs) {
     const details = await fetchPrDetails(summary.repo, summary.number, { execGh });
+    if (details.state === 'CLOSED' || details.state === 'MERGED') {
+      skippedClosedCount += 1;
+      continue;
+    }
     const result = classifyPr(details);
-    const checkout = matchCheckoutForPr(checkouts, details.repo, details.headRef);
+    const checkout = matchCheckoutForPr(checkouts, details.repo, details.headRef, details);
+    if (!result.checksComplete || !result.reviewThreadsComplete || details.evidenceIssues.length > 0) {
+      partialCount += 1;
+    }
 
     countsByClassification[result.classification] =
       (countsByClassification[result.classification] || 0) + 1;
@@ -49,6 +58,7 @@ export async function syncPrs({
       url: details.url,
       author: details.author || summary.author,
       headRef: details.headRef,
+      headRepo: details.headRepo,
       headOid: details.headOid,
       baseRef: details.baseRef,
       isDraft: details.isDraft,
@@ -59,9 +69,15 @@ export async function syncPrs({
       priority: result.priority,
       localPath: checkout?.localPath || null,
       localBranch: checkout?.localBranch || null,
+      localHeadOid: checkout?.localHeadOid || null,
+      checkoutMatch: checkout?.checkoutMatch || null,
       reasons: result.reasons,
       failingChecks: result.failingChecks,
+      pendingChecks: result.pendingChecks,
       unresolvedThreads: result.unresolvedThreads,
+      checksComplete: result.checksComplete,
+      reviewThreadsComplete: result.reviewThreadsComplete,
+      evidenceIssues: details.evidenceIssues,
       raw: details,
       updatedAt: details.updatedAt || summary.updatedAt,
     });
@@ -69,12 +85,13 @@ export async function syncPrs({
 
   records.sort((a, b) => a.priority - b.priority);
 
+  const syncedAt = new Date().toISOString();
   const db = openDatabase(dbPath);
   try {
     replaceOpenPrs(db, records, {
       author,
       projectsDir,
-      syncedAt: new Date().toISOString(),
+      syncedAt,
     });
   } finally {
     db.close();
@@ -84,6 +101,10 @@ export async function syncPrs({
     syncedCount: records.length,
     checkoutsFound: checkouts.length,
     countsByClassification,
-    prs: records,
+    partialCount,
+    skippedClosedCount,
+    searchLimitReached: openPrs.length >= limit,
+    syncedAt,
+    prs: records.map((pr) => ({ ...pr, syncedAt })),
   };
 }

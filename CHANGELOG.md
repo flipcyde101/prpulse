@@ -4,6 +4,24 @@ All notable changes to prpulse are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+Reconciles local work from 2026-11-22 (backed up as `work/backup-20261129/prpulse-local`) with the 0.1.0 release.
+
+### Changed
+- `READY` is stricter. A PR is `READY` only when GitHub reports `MERGEABLE` and `CLEAN`, it is not a draft, the review decision is `APPROVED` or absent, and check and review thread evidence is complete for the PR head. Anything less is `WAITING`, with a reason.
+- `CANCELLED` and `STALE` check conclusions count as failing. `EXPECTED` status contexts count as pending. Checks reported for a commit other than the PR head are ignored.
+- Cached `READY` rows from earlier syncs, which lack evidence details, load as `WAITING` until the next `sync`. Lab receipts still join to them by head commit.
+- `brief` suggestions no longer print `git checkout` or `git rebase` commands. They ask you to confirm the PR head, remotes and current merge requirements on GitHub first.
+- `list` starts with, and `brief` includes, the cached snapshot time and a note that the data is not live.
+
+### Added
+- `sync` reads the PR state, the head repository and the commit the checks belong to, plus page info for checks, review threads and thread comments. It warns when the 100-PR search limit is reached or a PR has incomplete evidence, and skips PRs that closed or merged between the search and the detail fetch.
+- Checkout matching prefers a local checkout whose `HEAD` equals the PR head commit (`exact-head`), then branch names (`branch-name-only`), then any clone of the base or head repository (`repository-only`). The match kind is shown in `list` (`CHECKOUT MATCH`) and `brief`.
+- `list` shows an `EVIDENCE` column (`complete` or `partial/unknown`). `brief` and `--json` output include `pendingChecks`, `checksComplete`, `reviewThreadsComplete`, `evidenceIssues`, `branches.headRepo`, `branches.headOid`, `branches.localHeadOid` and `branches.checkoutMatch`.
+- `.gitattributes` normalizes line endings to LF.
+
+### Kept from 0.1.0
+- The portable `--projects-dir` default, `lab-import`, `lab-list` and `actions-evidence` are unchanged. The top-level `headOid` in stored records and in `brief` stays where those commands read it; the new evidence details are stored next to it in the existing JSON column, so no schema migration is needed.
+
 ## [0.1.0] - 2026-11-29
 
 First public release.
