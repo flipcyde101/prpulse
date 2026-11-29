@@ -81,6 +81,7 @@ describe('cli', () => {
         args.find((a) => a.startsWith('number=')).slice('number='.length),
         10
       );
+      assert.match(args.find((arg) => arg.startsWith('query=')), /\bheadRefOid\b/);
       if (num === 7) {
         return JSON.stringify({
           data: {
@@ -91,6 +92,7 @@ describe('cli', () => {
                 url: 'https://github.com/acme/demo/pull/7',
                 isDraft: false,
                 headRefName: 'fix/ci',
+                headRefOid: 'a'.repeat(40),
                 baseRefName: 'main',
                 mergeable: 'MERGEABLE',
                 mergeStateStatus: 'UNSTABLE',
@@ -188,6 +190,8 @@ describe('cli', () => {
     assert.equal(code4, 0);
     const brief = JSON.parse(out4.text());
     assert.equal(brief.id, 'acme/demo#7');
+    assert.equal(brief.headOid, 'a'.repeat(40));
+    assert.deepEqual(brief.labReceipts, []);
     assert.equal(brief.localPath, repoDir);
     assert.equal(brief.branches.branchMatches, true);
     assert.equal(brief.failingChecks[0].name, 'build');

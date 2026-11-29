@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { NEEDS_ACTION_SET } from './classifier.js';
+import { normalizeCommit } from './lab-receipts.js';
 
 /**
  * Resolve the SQLite database path.
@@ -64,9 +65,112 @@ export function openDatabase(dbPath) {
       pr_count INTEGER NOT NULL,
       synced_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS lab_receipts (
+      build_id TEXT PRIMARY KEY,
+      repo TEXT NOT NULL,
+      pr_number INTEGER NOT NULL,
+      commit_oid TEXT NOT NULL,
+      finished_at TEXT NOT NULL,
+      receipt_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_lab_receipts_pr_head
+      ON lab_receipts (repo, pr_number, commit_oid, finished_at DESC, build_id);
   `);
 
   return db;
+}
+
+/** Insert a whole import or leave the existing evidence unchanged. */
+export function saveLabReceipts(db, receipts) {
+  const find = db.prepare('SELECT receipt_json FROM lab_receipts WHERE build_id = ?');
+  const insert = db.prepare(
+    'INSERT INTO lab_receipts (build_id, repo, pr_number, commit_oid, finished_at, receipt_json) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  let imported = 0;
+  let unchanged = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // A caller may list a correction before the original terminal receipt.
+    const byDependency = [...receipts].sort((a, b) => Boolean(a.previousBuildId) - Boolean(b.previousBuildId));
+    for (const receipt of byDependency) {
+      if (receipt.previousBuildId) {
+        const previous = find.get(receipt.previousBuildId);
+        const parent = previous && JSON.parse(previous.receipt_json);
+        if (!parent || parent.previousBuildId || parent.requestId !== receipt.queueRequestId ||
+            parent.repo !== receipt.repo || parent.number !== receipt.number ||
+            parent.commit !== receipt.commit || parent.tree !== receipt.tree ||
+            parent.scope.fingerprint !== receipt.scope.fingerprint ||
+            parent.finishedAt >= receipt.finishedAt || parent.buildStatus === 'SUCCESS') {
+          throw new Error('Import the matching failed parent lab receipt before or with its correction.');
+        }
+      }
+      const serialized = JSON.stringify(receipt);
+      const previous = find.get(receipt.buildId);
+      if (previous) {
+        if (previous.receipt_json !== serialized) throw new Error('Conflicting lab receipt for ' + receipt.buildId + '.');
+        unchanged += 1;
+      } else {
+        insert.run(receipt.buildId, receipt.repo, receipt.number, receipt.commit, receipt.finishedAt, serialized);
+        imported += 1;
+      }
+    }
+    db.exec('COMMIT');
+    return { imported, unchanged };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+/** Read the receipt store without sync, schema initialization, or a write transaction. */
+export function listLabReceipts(dbPath) {
+  const db = new DatabaseSync(resolveDbPath(dbPath), { readOnly: true });
+  try {
+    const rows = db.prepare(
+      'SELECT receipt_json FROM lab_receipts ORDER BY finished_at DESC, build_id LIMIT 10001'
+    ).all();
+    if (rows.length > 10000) throw new Error('Lab receipt store exceeds the export limit.');
+    return rows.map((row) => JSON.parse(row.receipt_json));
+  } finally {
+    db.close();
+  }
+}
+
+/** Read the current synced PR by exact URL without initializing or writing the database. */
+export function readCurrentPrIdentity(dbPath, url) {
+  const db = new DatabaseSync(resolveDbPath(dbPath), { readOnly: true });
+  try {
+    const rows = db.prepare(
+      'SELECT id, repo, number, url, raw_json FROM pull_requests WHERE rtrim(url, \'/\') = ?'
+    ).all(String(url).replace(/\/+$/, ''));
+    if (rows.length !== 1) throw new Error('Expected exactly one synced PR for the supplied URL.');
+    const raw = JSON.parse(rows[0].raw_json || '{}');
+    return {
+      id: rows[0].id,
+      repo: rows[0].repo,
+      number: rows[0].number,
+      url: rows[0].url,
+      headOid: normalizeCommit(raw.headOid ?? raw._prpulse?.headOid),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+function labReceiptsForHead(db, repo, number, headOid) {
+  if (!headOid) return [];
+  const rows = db.prepare(
+    'SELECT receipt_json FROM lab_receipts WHERE repo = ? AND pr_number = ? AND commit_oid = ? ORDER BY finished_at DESC, build_id'
+  ).all(repo.toLowerCase(), number, headOid);
+  const seenScopes = new Set();
+  return rows.map((row) => {
+    const receipt = JSON.parse(row.receipt_json);
+    const latestForScope = !seenScopes.has(receipt.scope.fingerprint);
+    seenScopes.add(receipt.scope.fingerprint);
+    return { ...receipt, latestForScope };
+  });
 }
 
 /**
@@ -119,7 +223,7 @@ export function replaceOpenPrs(db, records, syncMeta) {
         JSON.stringify(r.reasons || []),
         JSON.stringify(r.failingChecks || []),
         JSON.stringify(r.unresolvedThreads || []),
-        JSON.stringify(r.raw || {}),
+        JSON.stringify(r.headOid == null ? r.raw || {} : { ...r.raw, headOid: r.headOid }),
         r.updatedAt || null,
         syncedAt
       );
@@ -139,7 +243,9 @@ export function replaceOpenPrs(db, records, syncMeta) {
   }
 }
 
-function hydrateRow(row) {
+function hydrateRow(db, row) {
+  const raw = JSON.parse(row.raw_json || '{}');
+  const headOid = normalizeCommit(raw.headOid ?? raw._prpulse?.headOid);
   return {
     id: row.id,
     repo: row.repo,
@@ -148,6 +254,7 @@ function hydrateRow(row) {
     url: row.url,
     author: row.author,
     headRef: row.head_ref,
+    headOid,
     baseRef: row.base_ref,
     isDraft: Boolean(row.is_draft),
     mergeable: row.mergeable,
@@ -160,7 +267,8 @@ function hydrateRow(row) {
     reasons: JSON.parse(row.reasons_json || '[]'),
     failingChecks: JSON.parse(row.failing_checks_json || '[]'),
     unresolvedThreads: JSON.parse(row.unresolved_threads_json || '[]'),
-    raw: JSON.parse(row.raw_json || '{}'),
+    raw,
+    labReceipts: labReceiptsForHead(db, row.repo, row.number, headOid),
     updatedAt: row.updated_at,
     syncedAt: row.synced_at,
   };
@@ -176,7 +284,7 @@ export function listPrs(db, { needsAction = false } = {}) {
     )
     .all();
 
-  const hydrated = rows.map(hydrateRow);
+  const hydrated = rows.map((row) => hydrateRow(db, row));
   if (!needsAction) return hydrated;
   return hydrated.filter((pr) => NEEDS_ACTION_SET.has(pr.classification));
 }
@@ -196,11 +304,11 @@ export function findPr(db, identifier) {
     const rows = db
       .prepare(`SELECT * FROM pull_requests WHERE rtrim(url, '/') = ?`)
       .all(normalizedUrl);
-    if (rows.length === 1) return hydrateRow(rows[0]);
+    if (rows.length === 1) return hydrateRow(db, rows[0]);
     if (rows.length === 0) {
       throw new Error(`No synced PR found matching URL: ${query}`);
     }
-    return hydrateRow(rows[0]);
+    return hydrateRow(db, rows[0]);
   }
 
   // Match owner/repo#number
@@ -213,7 +321,7 @@ export function findPr(db, identifier) {
     if (!row) {
       throw new Error(`No synced PR found matching ${id}`);
     }
-    return hydrateRow(row);
+    return hydrateRow(db, row);
   }
 
   // Match #number or number
@@ -232,7 +340,7 @@ export function findPr(db, identifier) {
         `Multiple PRs match #${num} (${repos}). Specify owner/repo#${num} or the full PR URL.`
       );
     }
-    return hydrateRow(rows[0]);
+    return hydrateRow(db, rows[0]);
   }
 
   throw new Error(

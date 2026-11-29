@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
+import { formatActionsEvidence, readActionsEvidence } from './actions-evidence.js';
 import { buildBrief, formatBriefText } from './brief.js';
-import { findPr, listPrs, openDatabase } from './db.js';
+import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
+import { readLabReceipts } from './lab-receipts.js';
 import { DEFAULT_AUTHOR, DEFAULT_PROJECTS_DIR, syncPrs } from './sync.js';
 
 const pkg = JSON.parse(
@@ -15,6 +17,9 @@ Usage:
   prpulse sync [options]                 Fetch open PRs, scan local repos, and update SQLite cache
   prpulse list [options]                 Print prioritized table of synced PRs
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
+  prpulse lab-import <run-name...>       Import verified terminal lab receipts
+  prpulse lab-list --json                Read stored receipts without syncing GitHub
+  prpulse actions-evidence --input <file>  Relate supplied GitHub Actions evidence to the synced PR (read-only)
 
 Commands & Options:
   sync
@@ -31,6 +36,20 @@ Commands & Options:
   brief <pr-number-or-url>
     --db <path>            Override SQLite database path
     --json                 Output structured brief as JSON
+
+  lab-import <run-name...>
+    --lab-dir <dir>        Lab directory containing queue.json, requests, and runs
+    --db <path>            Override SQLite database path
+    --json                 Output import counts as JSON
+
+  lab-list
+    --db <path>            Read an existing SQLite database
+    --json                 Output verified receipts as JSON
+
+  actions-evidence
+    --input <file>         JSON evidence (PR URL, head, runs); no logs or secrets
+    --db <path>            Read an existing SQLite database (never written)
+    --json                 Output evidence as JSON
 
 Global Options:
   -h, --help               Show this help message
@@ -57,6 +76,8 @@ export async function runCli(
         'needs-action': { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         db: { type: 'string' },
+        'lab-dir': { type: 'string' },
+        input: { type: 'string' },
       },
     });
   } catch (err) {
@@ -79,6 +100,35 @@ export async function runCli(
   const [command, ...rest] = positionals;
 
   try {
+    if (command === 'lab-import') {
+      const receipts = readLabReceipts(values['lab-dir'], rest);
+      const db = openDatabase(values.db);
+      try {
+        const result = saveLabReceipts(db, receipts);
+        stdout.write(values.json
+          ? JSON.stringify(result, null, 2) + '\n'
+          : 'Imported ' + result.imported + ' lab receipt(s). ' + result.unchanged + ' already recorded.\n');
+      } finally {
+        db.close();
+      }
+      return 0;
+    }
+
+    if (command === 'lab-list') {
+      if (rest.length || !values.json) {
+        throw new Error('Usage: prpulse lab-list --json [--db <path>]');
+      }
+      stdout.write(JSON.stringify(listLabReceipts(values.db), null, 2) + '\n');
+      return 0;
+    }
+
+    if (command === 'actions-evidence') {
+      if (rest.length) throw new Error('Usage: prpulse actions-evidence --input <file> [--db <path>] [--json]');
+      const result = readActionsEvidence(values.input, values.db);
+      stdout.write(values.json ? JSON.stringify(result, null, 2) + '\n' : formatActionsEvidence(result) + '\n');
+      return 0;
+    }
+
     if (command === 'sync') {
       const result = await syncPrs({
         projectsDir: values['projects-dir'] || DEFAULT_PROJECTS_DIR,

@@ -41,6 +41,7 @@ export async function syncPrs({
       url: details.url,
       author: details.author || summary.author,
       headRef: details.headRef,
+      headOid: details.headOid,
       baseRef: details.baseRef,
       isDraft: details.isDraft,
       mergeable: details.mergeable,
