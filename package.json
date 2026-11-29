@@ -2,10 +2,26 @@
   "name": "prpulse",
   "version": "0.1.0",
   "description": "Zero-dependency CLI to sync open GitHub PRs, map them to local checkouts, classify blockers, and generate agent-ready rework briefs.",
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flipcyde101/prpulse.git"
+  },
+  "homepage": "https://github.com/flipcyde101/prpulse#readme",
+  "bugs": {
+    "url": "https://github.com/flipcyde101/prpulse/issues"
+  },
   "bin": {
     "prpulse": "./bin/prpulse.js"
   },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=24"
   },
@@ -18,6 +34,5 @@
     "cli",
     "sqlite",
     "developer-tools"
-  ],
-  "license": "MIT"
+  ]
 }
