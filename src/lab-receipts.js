@@ -41,7 +41,7 @@ function readJson(root, relative, optional = false) {
   }
 }
 
-function commandArgv(argv) {
+export function commandArgv(argv) {
   if (!Array.isArray(argv) || !argv.length || argv.some(
     (arg) => typeof arg !== 'string' || !arg.trim() || /[\x00-\x1f\x7f]/.test(arg)
   )) throw new Error('Expected a nonempty test command argv.');
@@ -71,7 +71,7 @@ function sha256(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function describeScope(pin) {
+export function describeScope(pin) {
   const [executable, ...args] = pin.command;
   const name = path.posix.basename(executable);
   const runner = ['npm', 'node', 'vitest', 'python', 'python3', 'pytest'].includes(name) ? name : null;
@@ -103,7 +103,7 @@ function buildIdentity(result) {
   return { buildId, buildUrl: buildUrl + '?project=' + LAB_PROJECT };
 }
 
-function completionTime(value) {
+export function completionTime(value) {
   const parts = typeof value === 'string' && value.match(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/);
   const millis = parts ? Date.parse(value) : NaN;
   if (!Number.isFinite(millis) || new Date(millis).toISOString().slice(0, 19) !== parts[1]) {
