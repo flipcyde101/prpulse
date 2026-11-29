@@ -4,12 +4,16 @@ All notable changes to prpulse are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+- `sync --projects-dir` no longer defaults to a folder on the author's machine. It now uses `PRPULSE_PROJECTS_DIR` when set, otherwise the current directory.
+
 ### Changed
-- README leads with the problem and a quick start with recorded output, and documents install from GitHub, the `--projects-dir` requirement, the 100-PR sync limit and the cache location.
+- README leads with the problem and a quick start with recorded output, and documents install from GitHub, the `--projects-dir` default, the 100-PR sync limit and the cache location.
 - `package.json` now declares `repository`, `homepage`, `bugs` and a `files` list.
 
 ### Added
 - This changelog and a launch post draft (`docs/launch-draft.md`).
+- `lab-import`, `lab-list` and `actions-evidence` (merged from `work/factory-exact-ci-20261128`, which includes `work/factory-receipt-readback`).
 
 ## [0.1.0] - 2026-11-22
 

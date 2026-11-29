@@ -5,7 +5,7 @@ import { buildBrief, formatBriefText } from './brief.js';
 import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
 import { readLabReceipts } from './lab-receipts.js';
-import { DEFAULT_AUTHOR, DEFAULT_PROJECTS_DIR, syncPrs } from './sync.js';
+import { DEFAULT_AUTHOR, defaultProjectsDir, syncPrs } from './sync.js';
 
 const pkg = JSON.parse(
   fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
@@ -23,7 +23,7 @@ Usage:
 
 Commands & Options:
   sync
-    --projects-dir <dir>   Root directory to scan for git repos (default: ${DEFAULT_PROJECTS_DIR})
+    --projects-dir <dir>   Root directory to scan for git repos (default: $PRPULSE_PROJECTS_DIR, else current dir)
     --author <user>        GitHub PR author filter (default: ${DEFAULT_AUTHOR})
     --db <path>            Override SQLite database path
     --json                 Output sync result as JSON
@@ -131,7 +131,7 @@ export async function runCli(
 
     if (command === 'sync') {
       const result = await syncPrs({
-        projectsDir: values['projects-dir'] || DEFAULT_PROJECTS_DIR,
+        projectsDir: values['projects-dir'] || defaultProjectsDir(),
         author: values.author || DEFAULT_AUTHOR,
         dbPath: values.db,
         execGh,

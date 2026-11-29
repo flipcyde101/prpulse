@@ -33,6 +33,5 @@ Being a good open-source contributor is mostly follow-through: answering the rev
 
 ## Before posting
 
-- Fix the built-in `--projects-dir` default so it does not point at the author's machine.
 - Land the pending classification work and tag a release.
 - Decide whether to publish to npm so the quick start can be `npx prpulse`.

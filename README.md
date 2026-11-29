@@ -92,7 +92,7 @@ prpulse brief owner/repo#42
 prpulse brief https://github.com/owner/repo/pull/42 --json
 ```
 
-Always pass `--projects-dir`: in v0.1.0 its built-in default is a path from the author's own machine. `sync` reads at most 100 open PRs. The cache is a SQLite file at `~/.prpulse/prpulse.db`; override it with `--db <path>` or the `PRPULSE_DB` environment variable.
+`--projects-dir` defaults to the `PRPULSE_PROJECTS_DIR` environment variable, or the current directory when that is unset. `sync` reads at most 100 open PRs. The cache is a SQLite file at `~/.prpulse/prpulse.db`; override it with `--db <path>` or the `PRPULSE_DB` environment variable.
 
 ## Lab test receipts
 
