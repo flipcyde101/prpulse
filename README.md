@@ -65,6 +65,37 @@ current PR view. A setup or source failure has an unknown native test result.
 Lab evidence covers its selected suite. GitHub CI and review classifications
 continue to use GitHub data.
 
+## GitHub Actions evidence
+
+`lab-import` and `lab-list` remain the only importer. `actions-evidence` is a
+separate read-only view of supplied JSON. It makes no network calls, writes
+nothing to SQLite, and does not change `list`, `brief` or `lab-list` output.
+
+```powershell
+prpulse actions-evidence --input .\actions-evidence.json --db .\prpulse.db --json
+```
+
+The input has `schemaVersion: 1`, the exact PR URL in `pr`, the 40-character PR
+`head` the evidence was gathered for, and `runs`. Each run has `runId`,
+`runAttempt`, `runUrl`, `workflow`, `event`, `status: "completed"`, `conclusion`,
+`commit` (the tested SHA), `finishedAt`, an optional `mergeWitness`
+(`mergeCommit` and two `parents`), and `suites`. Each suite has `name`,
+`profile`, `command` argv, optional `selection` (`full` or `selected`),
+`conclusion`, `stages` (`source`, `setup`, `test`), optional `nativeTestExit`
+and `counts`. Unknown fields, such as logs or environment data, are rejected
+without being echoed.
+
+The PR is found by exact URL in the synced database. `pr.currentness` is
+`CURRENT`, `STALE` (the evidence head differs from the synced head) or
+`UNKNOWN_HEAD`. Each evidence record keeps `providerConclusion`, `runConclusion`
+and `nativeTestExits` as reported (empty means unknown). `relation` is
+`EXACT_HEAD`, `MERGE_OF_HEAD` (a tested merge commit whose witness lists the
+head as a parent) or `UNRELATED`. A merge commit stays in `commit` and
+`testedCommit`, apart from `headCommit`. `exactHeadTested` is true only for a
+current, exact-head run with a native test result. `passScope` says whether a
+pass covers `SELECTED_ONLY` or the `FULL_SUITE`, and `overlaps` names other
+suites that cover the same tests. Their counts are never combined.
+
 ## Classifications
 
 1. `NEEDS_REWORK`: `CHANGES_REQUESTED` review decision or unresolved review threads

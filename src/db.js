@@ -138,6 +138,27 @@ export function listLabReceipts(dbPath) {
   }
 }
 
+/** Read the current synced PR by exact URL without initializing or writing the database. */
+export function readCurrentPrIdentity(dbPath, url) {
+  const db = new DatabaseSync(resolveDbPath(dbPath), { readOnly: true });
+  try {
+    const rows = db.prepare(
+      'SELECT id, repo, number, url, raw_json FROM pull_requests WHERE rtrim(url, \'/\') = ?'
+    ).all(String(url).replace(/\/+$/, ''));
+    if (rows.length !== 1) throw new Error('Expected exactly one synced PR for the supplied URL.');
+    const raw = JSON.parse(rows[0].raw_json || '{}');
+    return {
+      id: rows[0].id,
+      repo: rows[0].repo,
+      number: rows[0].number,
+      url: rows[0].url,
+      headOid: normalizeCommit(raw.headOid ?? raw._prpulse?.headOid),
+    };
+  } finally {
+    db.close();
+  }
+}
+
 function labReceiptsForHead(db, repo, number, headOid) {
   if (!headOid) return [];
   const rows = db.prepare(

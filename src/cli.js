@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
+import { formatActionsEvidence, readActionsEvidence } from './actions-evidence.js';
 import { buildBrief, formatBriefText } from './brief.js';
 import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
@@ -18,6 +19,7 @@ Usage:
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
   prpulse lab-import <run-name...>       Import verified terminal lab receipts
   prpulse lab-list --json                Read stored receipts without syncing GitHub
+  prpulse actions-evidence --input <file>  Relate supplied GitHub Actions evidence to the synced PR (read-only)
 
 Commands & Options:
   sync
@@ -43,6 +45,11 @@ Commands & Options:
   lab-list
     --db <path>            Read an existing SQLite database
     --json                 Output verified receipts as JSON
+
+  actions-evidence
+    --input <file>         JSON evidence (PR URL, head, runs); no logs or secrets
+    --db <path>            Read an existing SQLite database (never written)
+    --json                 Output evidence as JSON
 
 Global Options:
   -h, --help               Show this help message
@@ -70,6 +77,7 @@ export async function runCli(
         json: { type: 'boolean', default: false },
         db: { type: 'string' },
         'lab-dir': { type: 'string' },
+        input: { type: 'string' },
       },
     });
   } catch (err) {
@@ -111,6 +119,13 @@ export async function runCli(
         throw new Error('Usage: prpulse lab-list --json [--db <path>]');
       }
       stdout.write(JSON.stringify(listLabReceipts(values.db), null, 2) + '\n');
+      return 0;
+    }
+
+    if (command === 'actions-evidence') {
+      if (rest.length) throw new Error('Usage: prpulse actions-evidence --input <file> [--db <path>] [--json]');
+      const result = readActionsEvidence(values.input, values.db);
+      stdout.write(values.json ? JSON.stringify(result, null, 2) + '\n' : formatActionsEvidence(result) + '\n');
       return 0;
     }
 
