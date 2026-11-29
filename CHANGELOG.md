@@ -4,6 +4,9 @@ All notable changes to prpulse are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+- README documents installing from npm and uses it in the quick start.
+
 ## [0.2.0] - 2026-11-29
 
 Stricter readiness and evidence completeness.

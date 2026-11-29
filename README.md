@@ -15,10 +15,9 @@ prpulse asks GitHub once, sorts every open PR into one of five states, and puts 
 Needs Node.js 24 or newer, `git`, and the GitHub CLI signed in (`gh auth status`). prpulse only reads from GitHub; it never comments, pushes or merges.
 
 ```bash
-git clone https://github.com/flipcyde101/prpulse
-cd prpulse
-node bin/prpulse.js sync --projects-dir . --author @me
-node bin/prpulse.js list --needs-action
+npm install -g prpulse
+prpulse sync --projects-dir . --author @me
+prpulse list --needs-action
 ```
 
 Real output from v0.1.0 on an account with 100 open PRs (Windows 11, Node 24.19). The repository names and PR numbers below were replaced with placeholders; everything else is as printed:
@@ -68,12 +67,13 @@ The output above was recorded with v0.1.0. Since 0.2.0, `list` prints a `Cached 
 
 ## Install
 
-prpulse is not on npm yet. Install it from GitHub:
+prpulse is published on [npm](https://www.npmjs.com/package/prpulse):
 
 | How | Command |
 |---|---|
+| Install the `prpulse` command globally from npm | `npm install -g prpulse` |
 | Run from a clone | `git clone https://github.com/flipcyde101/prpulse && node prpulse/bin/prpulse.js --help` |
-| Install the `prpulse` command globally from GitHub | `npm install -g github:flipcyde101/prpulse` |
+| Install the `prpulse` command globally from the latest GitHub source | `npm install -g github:flipcyde101/prpulse` |
 
 There is nothing to build and there are no dependencies to download.
 
