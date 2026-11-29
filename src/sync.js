@@ -3,14 +3,22 @@ import { openDatabase, replaceOpenPrs } from './db.js';
 import { defaultExecGh, fetchOpenPrs, fetchPrDetails } from './gh.js';
 import { matchCheckoutForPr, scanProjectsDir } from './scanner.js';
 
-export const DEFAULT_PROJECTS_DIR = 'D:\\Codex\\Projects';
 export const DEFAULT_AUTHOR = '@me';
+
+/**
+ * Folder to scan for local checkouts when --projects-dir is not given:
+ * PRPULSE_PROJECTS_DIR if set, otherwise the current working directory.
+ */
+export function defaultProjectsDir(env = process.env, cwd = process.cwd()) {
+  const fromEnv = typeof env.PRPULSE_PROJECTS_DIR === 'string' ? env.PRPULSE_PROJECTS_DIR.trim() : '';
+  return fromEnv || cwd;
+}
 
 /**
  * Sync open GitHub PRs, map them to local checkouts, classify, and persist to SQLite.
  */
 export async function syncPrs({
-  projectsDir = DEFAULT_PROJECTS_DIR,
+  projectsDir = defaultProjectsDir(),
   author = DEFAULT_AUTHOR,
   dbPath,
   execGh = defaultExecGh,
@@ -41,6 +49,7 @@ export async function syncPrs({
       url: details.url,
       author: details.author || summary.author,
       headRef: details.headRef,
+      headOid: details.headOid,
       baseRef: details.baseRef,
       isDraft: details.isDraft,
       mergeable: details.mergeable,
