@@ -48,6 +48,8 @@ describe('db', () => {
             url: 'https://github.com/acme/beta/pull/12',
             classification: CLASSIFICATIONS.READY,
             priority: 4,
+            checksComplete: true,
+            reviewThreadsComplete: false,
             reasons: ['approved and checks passing'],
             failingChecks: [],
             unresolvedThreads: [],
@@ -73,6 +75,7 @@ describe('db', () => {
       assert.equal(all[0].id, 'acme/alpha#12');
       assert.equal(all[1].id, 'acme/beta#99');
       assert.equal(all[2].id, 'acme/beta#12');
+      assert.equal(all[2].classification, 'WAITING');
 
       const actionable = listPrs(db, { needsAction: true });
       assert.equal(actionable.length, 2);
@@ -84,6 +87,7 @@ describe('db', () => {
       // Unique number
       assert.equal(findPr(db, '99').id, 'acme/beta#99');
       assert.equal(findPr(db, '#99').id, 'acme/beta#99');
+      assert.deepEqual(findPr(db, '#99').reasons, ['1 failing check(s)']);
 
       // Repo#number
       assert.equal(findPr(db, 'acme/alpha#12').id, 'acme/alpha#12');
@@ -99,6 +103,33 @@ describe('db', () => {
 
       // Not found
       assert.throws(() => findPr(db, '404'), /No synced PR found/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('reads legacy rows but does not treat old READY or branch guesses as verified', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'prpulse-db-'));
+    tempDirs.push(dir);
+    const db = openDatabase(path.join(dir, 'legacy.db'));
+    try {
+      db.exec(`INSERT INTO pull_requests (
+        id, repo, number, title, url, head_ref, local_branch, local_path,
+        classification, priority, reasons_json, failing_checks_json,
+        unresolved_threads_json, raw_json, synced_at
+      ) VALUES (
+        'acme/demo#4', 'acme/demo', 4, 'Older snapshot', 'https://github.com/acme/demo/pull/4',
+        'change', 'change', 'D:/fixture/demo', 'READY', 4, '["approved and checks passing"]',
+        '[]', '[]', '{"statusCheckRollup":[],"reviewThreads":[]}', '2026-10-01T00:00:00Z'
+      )`);
+      const pr = findPr(db, '4');
+      assert.equal(pr.classification, 'WAITING');
+      assert.equal(pr.priority, 5);
+      assert.equal(pr.checkoutMatch, 'unverified');
+      assert.equal(pr.headOid, null);
+      assert.equal(pr.checksComplete, false);
+      assert.match(pr.reasons.join(' '), /run prpulse sync/i);
+      assert.equal(pr.syncedAt, '2026-10-01T00:00:00Z');
     } finally {
       db.close();
     }

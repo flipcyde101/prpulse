@@ -10,11 +10,13 @@ export function formatPrTable(prs) {
     return 'No matching pull requests found. Run `prpulse sync` to fetch open PRs.';
   }
 
-  const headers = ['PR', 'REPO', 'CLASSIFICATION', 'LOCAL PATH', 'URL'];
+  const headers = ['PR', 'REPO', 'CLASSIFICATION', 'EVIDENCE', 'CHECKOUT MATCH', 'LOCAL PATH', 'URL'];
   const rows = prs.map((pr) => [
     `#${pr.number}`,
     pr.repo,
     pr.classification,
+    pr.checksComplete && pr.reviewThreadsComplete && !pr.evidenceIssues?.length ? 'complete' : 'partial/unknown',
+    pr.checkoutMatch || '-',
     pr.localPath || '-',
     pr.url,
   ]);
@@ -28,7 +30,12 @@ export function formatPrTable(prs) {
 
   const separator = widths.map((w) => '-'.repeat(w)).join('  ');
 
-  return [formatRow(headers), separator, ...rows.map(formatRow)].join('\n');
+  return [
+    `Cached snapshot: ${prs[0].syncedAt || 'sync time unknown'} (not live; refresh with prpulse sync).`,
+    formatRow(headers),
+    separator,
+    ...rows.map(formatRow),
+  ].join('\n');
 }
 
 /**
@@ -44,6 +51,15 @@ export function formatSyncSummary(result) {
   ];
   if (breakdown) {
     parts.push(`Classifications: ${breakdown}`);
+  }
+  if (result.partialCount > 0) {
+    parts.push(`Warning: ${result.partialCount} PR(s) have incomplete evidence.`);
+  }
+  if (result.searchLimitReached) {
+    parts.push('Warning: GitHub search limit reached; more open PRs may exist.');
+  }
+  if (result.skippedClosedCount > 0) {
+    parts.push(`Skipped ${result.skippedClosedCount} PR(s) no longer open at detail fetch.`);
   }
   return parts.join('\n');
 }

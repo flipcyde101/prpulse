@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const FULL_OID = /^[a-f0-9]{40}$/i;
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -130,9 +131,10 @@ export async function scanProjectsDir(
 
   for (const dir of gitDirs) {
     try {
-      const [remoteOut, headOut, branchesOut] = await Promise.all([
+      const [remoteOut, headOut, oidOut, branchesOut] = await Promise.all([
         execGit(['remote', '-v'], dir),
         execGit(['rev-parse', '--abbrev-ref', 'HEAD'], dir).catch(() => ''),
+        execGit(['rev-parse', '--verify', 'HEAD'], dir).catch(() => ''),
         execGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], dir).catch(
           () => ''
         ),
@@ -141,7 +143,8 @@ export async function scanProjectsDir(
       const repos = parseGitRemotes(remoteOut);
       if (repos.length === 0) continue;
 
-      const currentBranch = headOut.trim() || null;
+      const branch = headOut.trim();
+      const oid = oidOut.trim();
       const branches = branchesOut
         .split(/\r?\n/)
         .map((b) => b.trim())
@@ -150,7 +153,8 @@ export async function scanProjectsDir(
       checkouts.push({
         path: dir,
         repos,
-        currentBranch,
+        currentBranch: branch && branch !== 'HEAD' ? branch : null,
+        headOid: FULL_OID.test(oid) ? oid.toLowerCase() : null,
         branches,
       });
     } catch {
@@ -162,38 +166,30 @@ export async function scanProjectsDir(
 }
 
 /**
- * Find the best matching local checkout for a given repo and PR head branch.
+ * Prefer a checked-out PR commit, then branch or remote hints. Names alone do not verify HEAD.
  */
-export function matchCheckoutForPr(checkouts, repoNameWithOwner, headRef) {
+export function matchCheckoutForPr(checkouts, repoNameWithOwner, headRef, { headRepo, headOid } = {}) {
   const targetRepo = String(repoNameWithOwner || '').toLowerCase();
-  if (!targetRepo) return null;
-
-  const candidates = checkouts.filter((c) => c.repos.includes(targetRepo));
+  const sourceRepo = String(headRepo || '').toLowerCase();
+  const candidates = checkouts.filter((c) => (
+    (targetRepo && c.repos.includes(targetRepo)) || (sourceRepo && c.repos.includes(sourceRepo))
+  ));
   if (candidates.length === 0) return null;
 
-  if (headRef) {
-    const exactCurrent = candidates.find((c) => c.currentBranch === headRef);
-    if (exactCurrent) {
-      return {
-        localPath: exactCurrent.path,
-        localBranch: exactCurrent.currentBranch,
-        branchMatches: true,
-      };
-    }
-
-    const hasLocalBranch = candidates.find((c) => c.branches.includes(headRef));
-    if (hasLocalBranch) {
-      return {
-        localPath: hasLocalBranch.path,
-        localBranch: hasLocalBranch.currentBranch,
-        branchMatches: false,
-      };
-    }
-  }
+  const sourceCheckouts = sourceRepo ? candidates.filter((c) => c.repos.includes(sourceRepo)) : [];
+  const exactHead = (c) => c.headOid?.toLowerCase() === headOid.toLowerCase();
+  const exact = FULL_OID.test(headOid) && (sourceCheckouts.find(exactHead) || candidates.find(exactHead));
+  const hints = sourceCheckouts.length > 0 ? sourceCheckouts : candidates;
+  const onBranch = (c) => Boolean(headRef && c.currentBranch === headRef);
+  const hasBranch = (c) => Boolean(headRef && c.branches.includes(headRef));
+  const checkout = exact || hints.find(onBranch) || hints.find(hasBranch) || hints[0];
 
   return {
-    localPath: candidates[0].path,
-    localBranch: candidates[0].currentBranch,
-    branchMatches: Boolean(headRef && candidates[0].currentBranch === headRef),
+    localPath: checkout.path,
+    localBranch: checkout.currentBranch,
+    localHeadOid: checkout.headOid || null,
+    branchMatches: onBranch(checkout),
+    checkoutMatch: exact ? 'exact-head' : onBranch(checkout) || hasBranch(checkout)
+      ? 'branch-name-only' : 'repository-only',
   };
 }

@@ -30,9 +30,11 @@ const FAILING_CONCLUSIONS = new Set([
   'TIMED_OUT',
   'ACTION_REQUIRED',
   'STARTUP_FAILURE',
+  'CANCELLED',
+  'STALE',
 ]);
 
-const FAILING_CONTEXT_STATES = new Set(['FAILURE', 'ERROR']);
+const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 
 const PENDING_STATUSES = new Set([
   'IN_PROGRESS',
@@ -41,6 +43,17 @@ const PENDING_STATUSES = new Set([
   'PENDING',
   'REQUESTED',
 ]);
+
+function connectionItems(connection) {
+  if (Array.isArray(connection)) return connection;
+  return Array.isArray(connection?.nodes) ? connection.nodes : [];
+}
+
+function completeConnection(connection) {
+  return Array.isArray(connection) || (
+    Array.isArray(connection?.nodes) && connection.pageInfo?.hasNextPage === false
+  );
+}
 
 /**
  * Normalize check items from either CheckRun or StatusContext objects.
@@ -63,7 +76,7 @@ function normalizeCheck(check) {
     const state = String(check.state || '').toUpperCase();
     return {
       name: check.context || check.name || 'unnamed-status',
-      status: state === 'PENDING' ? 'PENDING' : 'COMPLETED',
+      status: state === 'PENDING' || state === 'EXPECTED' ? 'PENDING' : 'COMPLETED',
       conclusion: state,
       url: check.targetUrl || check.detailsUrl || '',
     };
@@ -72,65 +85,42 @@ function normalizeCheck(check) {
   return null;
 }
 
+function isFailingCheck(check) {
+  return check.status === 'COMPLETED' && FAILING_CONCLUSIONS.has(check.conclusion);
+}
+
+function isPendingCheck(check) {
+  return PENDING_STATUSES.has(check.status) || check.conclusion === 'PENDING';
+}
+
 /**
  * Return failing checks from statusCheckRollup.
  */
 export function extractFailingChecks(statusCheckRollup) {
-  const items = Array.isArray(statusCheckRollup)
-    ? statusCheckRollup
-    : statusCheckRollup?.nodes || [];
-
-  const failing = [];
-  for (const raw of items) {
-    const check = normalizeCheck(raw);
-    if (!check) continue;
-    if (
-      FAILING_CONCLUSIONS.has(check.conclusion) ||
-      FAILING_CONTEXT_STATES.has(check.conclusion)
-    ) {
-      failing.push(check);
-    }
-  }
-  return failing;
+  return connectionItems(statusCheckRollup).map(normalizeCheck).filter(
+    (check) => check && isFailingCheck(check)
+  );
 }
 
 /**
  * Return pending or in-progress checks from statusCheckRollup.
  */
 export function extractPendingChecks(statusCheckRollup) {
-  const items = Array.isArray(statusCheckRollup)
-    ? statusCheckRollup
-    : statusCheckRollup?.nodes || [];
-
-  const pending = [];
-  for (const raw of items) {
-    const check = normalizeCheck(raw);
-    if (!check) continue;
-    if (PENDING_STATUSES.has(check.status) || check.conclusion === 'PENDING') {
-      pending.push(check);
-    }
-  }
-  return pending;
+  return connectionItems(statusCheckRollup).map(normalizeCheck).filter(
+    (check) => check && isPendingCheck(check)
+  );
 }
 
 /**
  * Return unresolved review threads with normalized comment details.
  */
 export function extractUnresolvedThreads(reviewThreads) {
-  const items = Array.isArray(reviewThreads)
-    ? reviewThreads
-    : reviewThreads?.nodes || [];
-
   const unresolved = [];
-  for (const thread of items) {
-    if (!thread || thread.isResolved) continue;
-    const rawComments = Array.isArray(thread.comments)
-      ? thread.comments
-      : thread.comments?.nodes || [];
-
-    const comments = rawComments.map((c) => ({
-      author: c?.author?.login || c?.author || 'unknown',
-      body: (c?.body || '').trim(),
+  for (const thread of connectionItems(reviewThreads)) {
+    if (thread?.isResolved !== false) continue;
+    const comments = connectionItems(thread.comments).map((c) => ({
+      author: c?.author?.login || (typeof c?.author === 'string' ? c.author : 'unknown'),
+      body: typeof c?.body === 'string' ? c.body.trim() : '',
       createdAt: c?.createdAt || null,
     }));
 
@@ -140,6 +130,7 @@ export function extractUnresolvedThreads(reviewThreads) {
       line: thread.line ?? thread.originalLine ?? null,
       isOutdated: Boolean(thread.isOutdated),
       comments,
+      commentsComplete: completeConnection(thread.comments),
     });
   }
   return unresolved;
@@ -156,12 +147,24 @@ export function classifyPr(pr) {
   const isConflicting =
     mergeable === 'CONFLICTING' || mergeStateStatus === 'DIRTY';
   const hasChangesRequested = reviewDecision === 'CHANGES_REQUESTED';
+  const reviewAllowsReady = reviewDecision === 'APPROVED' || pr.reviewDecision === null;
   const unresolvedThreads = extractUnresolvedThreads(pr.reviewThreads);
   const failingChecks = extractFailingChecks(pr.statusCheckRollup);
   const pendingChecks = extractPendingChecks(pr.statusCheckRollup);
+  const checksComplete = pr.checksComplete !== false && completeConnection(pr.statusCheckRollup) &&
+    connectionItems(pr.statusCheckRollup).every((raw) => {
+      const check = normalizeCheck(raw);
+      return check && (isFailingCheck(check) || isPendingCheck(check) || (
+        check.status === 'COMPLETED' && PASSING_CONCLUSIONS.has(check.conclusion)
+      ));
+    });
+  const reviewThreadsComplete = pr.reviewThreadsComplete !== false && completeConnection(pr.reviewThreads) &&
+    connectionItems(pr.reviewThreads).every((thread) => typeof thread?.isResolved === 'boolean');
 
-  const reasons = [];
-  if (isConflicting) reasons.push(`mergeable=${mergeable || mergeStateStatus}`);
+  const evidenceIssues = pr.evidenceIssues || [];
+  const reasons = [...evidenceIssues];
+  if (mergeable === 'CONFLICTING') reasons.push('mergeable=CONFLICTING');
+  if (mergeStateStatus === 'DIRTY') reasons.push('mergeStateStatus=DIRTY');
   if (hasChangesRequested) reasons.push('reviewDecision=CHANGES_REQUESTED');
   if (unresolvedThreads.length > 0) {
     reasons.push(`${unresolvedThreads.length} unresolved review thread(s)`);
@@ -169,6 +172,9 @@ export function classifyPr(pr) {
   if (failingChecks.length > 0) {
     reasons.push(`${failingChecks.length} failing check(s)`);
   }
+  if (pendingChecks.length > 0) reasons.push(`${pendingChecks.length} pending check(s)`);
+  if (!checksComplete) reasons.push('Check evidence is incomplete or inconclusive');
+  if (!reviewThreadsComplete) reasons.push('Review thread evidence is incomplete');
 
   let classification = CLASSIFICATIONS.WAITING;
 
@@ -179,24 +185,23 @@ export function classifyPr(pr) {
   } else if (failingChecks.length > 0) {
     classification = CLASSIFICATIONS.CI_RED;
   } else if (
-    !pr.isDraft &&
+    pr.isDraft === false &&
+    mergeable === 'MERGEABLE' &&
+    mergeStateStatus === 'CLEAN' &&
+    reviewAllowsReady &&
+    checksComplete &&
+    reviewThreadsComplete &&
     pendingChecks.length === 0 &&
-    (reviewDecision === 'APPROVED' || mergeStateStatus === 'CLEAN')
+    evidenceIssues.length === 0
   ) {
     classification = CLASSIFICATIONS.READY;
-    reasons.push(
-      reviewDecision === 'APPROVED'
-        ? 'approved and checks passing'
-        : 'clean merge state'
-    );
+    reasons.push('GitHub reports a clean merge state with no blocking reviews or checks');
   } else {
-    if (pr.isDraft) reasons.push('draft PR');
-    if (pendingChecks.length > 0) {
-      reasons.push(`${pendingChecks.length} pending check(s)`);
-    }
-    if (reviewDecision === 'REVIEW_REQUIRED') {
-      reasons.push('review required');
-    }
+    if (pr.isDraft === true) reasons.push('draft PR');
+    else if (pr.isDraft !== false) reasons.push('Draft status is unknown');
+    if (mergeable !== 'MERGEABLE') reasons.push(`mergeable=${mergeable || 'UNKNOWN'}`);
+    if (mergeStateStatus !== 'CLEAN') reasons.push(`mergeStateStatus=${mergeStateStatus || 'UNKNOWN'}`);
+    if (!reviewAllowsReady) reasons.push(`reviewDecision=${reviewDecision || 'UNKNOWN'}`);
   }
 
   return {
@@ -206,5 +211,7 @@ export function classifyPr(pr) {
     failingChecks,
     pendingChecks,
     unresolvedThreads,
+    checksComplete,
+    reviewThreadsComplete,
   };
 }
