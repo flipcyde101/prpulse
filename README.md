@@ -200,6 +200,12 @@ with the full fallback. Without a profile, `MANUAL` requires a human to select
 tests. Treat every suggested argument as untrusted data. Review the suite
 again if the repair touches other paths.
 
+When a local merge or rebase stops on a conflict, `resultFiles` is `null`.
+An upstream rename may have moved another edit to a different path. The plan
+keeps the known paths, marks `verification.pathsComplete` as `false` and requires
+the full suite. Without a profile, `MANUAL` holds the job until someone identifies
+the full suite. Snapshot-only plans still use the supplied paths.
+
 ### Retry safely
 
 - Exit 0 means a report was generated, including any conflicts or holds.

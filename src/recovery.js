@@ -55,9 +55,17 @@ function classify(pr, evidence, simulation) {
   return ['CLEAN', 'No conflict or overlap observed. CI, approval and merge readiness remain unverified.'];
 }
 
-function verificationPlan(profile, affected) {
-  const paths = [...new Set(affected)].sort();
+function verificationPlan(profile, affected, resultFiles) {
+  const paths = [...new Set(resultFiles ? affected.concat(resultFiles) : affected)].sort();
   const fallbackAction = 'If scope expands or a check fails, review the failure and run the approved full suite.';
+  if (!resultFiles) {
+    const full = profile?.fallback ?? null;
+    return {
+      selection: full ? 'FULL' : 'MANUAL', paths, pathsComplete: false, primary: full, fallback: full, fallbackAction,
+      reason: 'A simulation conflict leaves the final paths unknown. Upstream renames can change destinations. ' +
+        (full ? 'Use the full suite.' : 'Identify the full suite before approval.'),
+    };
+  }
   if (!profile) {
     return {
       selection: 'MANUAL', paths, primary: null, fallback: null, fallbackAction,
@@ -84,7 +92,7 @@ function repairJob(pr, status, evidence, simulation, profile) {
   const key = [pr.id, pr.baseOid, pr.headOid, strategy];
   const suffix = createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 24);
   const id = 'pr-' + pr.number + '-' + suffix;
-  const paths = [...evidence.changedFiles, ...(evidence.conflictFiles ?? []), ...(simulation?.resultFiles ?? [])];
+  const paths = [...evidence.changedFiles, ...(evidence.conflictFiles ?? [])];
   return {
     id, state: 'AWAITING_APPROVAL', pr: pr.id, baseOid: pr.baseOid, headOid: pr.headOid, strategy,
     status, changedFiles: evidence.changedFiles, conflictFiles: evidence.conflictFiles,
@@ -101,7 +109,7 @@ function repairJob(pr, status, evidence, simulation, profile) {
       'Human approval is required before creating a workspace or branch, editing, or running any suggested command.',
       'Push, publication, PR changes, closure and integration require separate approval.',
     ],
-    verification: verificationPlan(profile, paths),
+    verification: verificationPlan(profile, paths, simulation ? simulation.resultFiles : []),
   };
 }
 

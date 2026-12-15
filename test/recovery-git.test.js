@@ -62,12 +62,12 @@ function fixture(t) {
   git(['config', 'merge.guard.driver', 'false']);
   git(['update-ref', 'refs/replace/' + base, ancestor]);
 
-  function simulate(mode, heads, extraEnv = {}) {
+  function simulate(mode, heads, { baseOid = base, verification, extraEnv = {} } = {}) {
     const prs = heads.map((headOid, i) => ({
-      repo: 'example/widget', number: i + 1, baseOid: base, headOid, state: 'OPEN', updatedAt,
+      repo: 'example/widget', number: i + 1, baseOid, headOid, state: 'OPEN', updatedAt,
       changedFiles: ['stale.txt'], upstreamFiles: [], mergeable: 'MERGEABLE',
     }));
-    fs.writeFileSync(input, JSON.stringify({ schemaVersion: 1, asOf: updatedAt, prs }));
+    fs.writeFileSync(input, JSON.stringify({ schemaVersion: 1, asOf: updatedAt, prs, verification }));
     const before = manifest(repo);
     const child = spawnSync(process.execPath, [bin, 'recovery', '--input', input, '--simulate', mode, '--repo', repo, '--json'], {
       cwd: root, encoding: 'utf8', windowsHide: true,
@@ -107,6 +107,10 @@ it('merges exact local commits, separating conflicts, squash equivalents, clean 
   assert.deepEqual(blocked.evidence.conflictFiles, [filename]);
   assert.equal(blocked.job.headOid, conflict);
   assert.equal(blocked.job.baseOid, base);
+  assert.equal(blocked.job.verification.selection, 'MANUAL');
+  assert.equal(blocked.job.verification.primary, null);
+  assert.equal(blocked.job.verification.pathsComplete, false);
+  assert.match(blocked.job.verification.reason, /unknown.*full suite/i);
   assert.equal(replaced.status, 'SUPERSEDED');
   assert.deepEqual(replaced.simulation.resultFiles, []);
   assert.equal(merged.status, 'CLEAN');
@@ -117,6 +121,33 @@ it('merges exact local commits, separating conflicts, squash equivalents, clean 
   assert.deepEqual(uncertain.evidence.overlapFiles, [filename]);
   assert.equal(landed.status, 'LANDED');
   for (const item of [replaced, merged, uncertain, landed]) assert.equal(item.job, null);
+});
+
+it('requires the full suite when a conflict obscures the result of an upstream rename', (t) => {
+  const { commit, original, filename, ancestor, simulate } = fixture(t);
+  const fork = commit({ ...original, 'old.txt': 'original' }, ancestor);
+  const baseOid = commit({ ...original, [filename]: 'upstream', 'renamed.txt': 'original' }, fork);
+  const head = commit({ ...original, [filename]: 'other', 'old.txt': 'edited' }, fork);
+  const covers = ['old.txt', filename];
+  const fallback = { id: 'full', command: ['node', '--test'] };
+  const verification = [{
+    repo: 'example/widget', fallback,
+    suites: [{ id: 'known', covers, command: ['node', '--test', 'old.test.js'] }],
+  }];
+  for (const mode of ['merge', 'rebase']) {
+    const report = simulate(mode, [head], { baseOid, verification });
+    assert.equal(report.exit, 0, JSON.stringify(report));
+    const [row] = report.rows;
+    assert.equal(row.simulation.resultFiles, null);
+    assert.deepEqual(row.evidence.conflictFiles, [filename]);
+    assert.ok(row.evidence.upstreamFiles.includes('renamed.txt'));
+    const plan = row.job.verification;
+    assert.deepEqual(plan.paths, covers);
+    assert.equal(plan.selection, 'FULL');
+    assert.deepEqual(plan.primary, fallback);
+    assert.equal(plan.pathsComplete, false);
+    assert.match(plan.reason, /unknown.*full suite/i);
+  }
 });
 
 it('replays commits in order, skips empty changes and stops at the first conflicting commit', (t) => {
@@ -161,6 +192,6 @@ it('holds missing commits, non-commits and unrelated or nonlinear histories with
   const retry = simulate('merge', [nonlinear]);
   assert.equal(retry.exit, 0);
   assert.equal(retry.rows[0].status, 'CLEAN');
-  const inside = simulate('merge', [one], { TEMP: repo, TMP: repo, TMPDIR: repo });
+  const inside = simulate('merge', [one], { extraEnv: { TEMP: repo, TMP: repo, TMPDIR: repo } });
   assert.equal(inside.error.code, 'TEMP_IN_REPO');
 });
