@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -130,6 +131,15 @@ it('requires positive evidence for a repair and never treats a path match as sup
     assert.equal(row.status, variants[row.number - 1][1]);
     assert.equal(Boolean(row.job), row.status === 'REWORK');
   }
+});
+
+it('prints the complete usage error only on stderr when recovery has no input', () => {
+  const bin = path.resolve(import.meta.dirname, '../bin/prpulse.js');
+  const result = spawnSync(process.execPath, [bin, 'recovery'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr,
+    'Error [USAGE]: Use recovery --demo or recovery --input <file> [--simulate merge|rebase --repo <dir>] [--json].\n');
 });
 
 it('refuses ambiguous options, implicit local access and cross-repository simulation', async (t) => {
