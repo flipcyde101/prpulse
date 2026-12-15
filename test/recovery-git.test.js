@@ -62,14 +62,14 @@ function fixture(t) {
   git(['config', 'merge.guard.driver', 'false']);
   git(['update-ref', 'refs/replace/' + base, ancestor]);
 
-  function simulate(mode, heads, { baseOid = base, verification, reviewDecision, extraEnv = {} } = {}) {
+  function simulate(mode, heads, { baseOid = base, verification, reviewDecision, extraEnv = {}, source = repo } = {}) {
     const prs = heads.map((headOid, i) => ({
       repo: 'example/widget', number: i + 1, baseOid, headOid, state: 'OPEN', updatedAt,
       changedFiles: ['stale.txt'], upstreamFiles: [], mergeable: 'MERGEABLE', reviewDecision,
     }));
     fs.writeFileSync(input, JSON.stringify({ schemaVersion: 1, asOf: updatedAt, prs, verification }));
     const before = manifest(repo);
-    const child = spawnSync(process.execPath, [bin, 'recovery', '--input', input, '--simulate', mode, '--repo', repo, '--json'], {
+    const child = spawnSync(process.execPath, [bin, 'recovery', '--input', input, '--simulate', mode, '--repo', source, '--json'], {
       cwd: root, encoding: 'utf8', windowsHide: true,
       env: {
         ...env, GIT_DIR: path.join(repo, '.git'), GIT_INDEX_FILE: path.join(repo, '.git', 'index'),
@@ -121,6 +121,41 @@ it('merges exact local commits, separating conflicts, squash equivalents, clean 
   assert.deepEqual(uncertain.evidence.overlapFiles, [filename]);
   assert.equal(landed.status, 'LANDED');
   for (const item of [replaced, merged, uncertain, landed]) assert.equal(item.job, null);
+});
+
+it('refuses a valid repository outside the working directory before simulation', (t) => {
+  const { repo, base, ancestor } = fixture(t);
+  const workspace = path.join(path.dirname(repo), 'work');
+  fs.mkdirSync(workspace);
+  fs.writeFileSync(path.join(workspace, 'snapshot.json'), JSON.stringify({
+    schemaVersion: 1, asOf: updatedAt,
+    prs: [{ repo: 'example/widget', number: 1, state: 'OPEN', updatedAt, baseOid: base, headOid: ancestor }],
+  }));
+  const before = manifest(repo);
+  const child = spawnSync(process.execPath, [bin, 'recovery', '--input', 'snapshot.json', '--simulate', 'merge',
+    '--repo', repo, '--json'], { cwd: workspace, encoding: 'utf8', windowsHide: true });
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(child.stdout, '');
+  assert.equal(JSON.parse(child.stderr).error.code, 'INVALID_REPO');
+  assert.deepEqual(manifest(repo), before);
+});
+
+it('accepts a directly selected Git directory without requiring a nested .git', (t) => {
+  const { repo, ancestor, simulate } = fixture(t);
+  const report = simulate('merge', [ancestor], { source: path.join(repo, '.git') });
+  assert.equal(report.exit, 0, JSON.stringify(report));
+  assert.equal(report.rows[0].simulation.outcome, 'LANDED');
+});
+
+it('uses a trusted Git executable without PATH and rejects a relative override', (t) => {
+  const { simulate, ancestor } = fixture(t);
+  const result = simulate('merge', [ancestor], { extraEnv: { PATH: '' } });
+  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.equal(result.rows[0].status, 'LANDED');
+  const invalid = simulate('merge', [ancestor], { extraEnv: { PRPULSE_GIT: 'git' } });
+  assert.equal(invalid.exit, 2);
+  assert.equal(invalid.rows[0].simulation.error.code, 'GIT_UNAVAILABLE');
+  assert.equal(invalid.rows[0].job, null);
 });
 
 it('keeps targeted verification for requested changes after a clean simulation with known paths', (t) => {

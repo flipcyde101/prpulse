@@ -117,6 +117,12 @@ The example commit IDs are placeholders. Replace them before simulation.
 
 ### Prepare a snapshot
 
+Start in a trusted local directory containing the snapshot and, for simulation,
+the clone. The working directory limits what an agent can select with
+`--input` and `--repo`. Use exact names, relative or absolute, within that
+directory. Links, junctions and network paths are rejected. The bundled
+`--demo` works from any directory.
+
 Use a local UTF-8 JSON file up to 1 MiB. Set `schemaVersion` to `1`, `asOf` to
 the capture time in UTC and `prs` to an array of up to 100 records. Use UTC
 timestamps ending in `Z`. Only the fields below and the optional top-level
@@ -153,9 +159,13 @@ number, in that order. Reordering the snapshot leaves ranks unchanged.
 ### Simulate exact commits locally
 
 For a snapshot covering one repository, point both flags at an explicit mode
-and a trusted, complete local clone or bare repository. You need a trusted Git
-on PATH supporting `merge-tree --write-tree --merge-base` and writable temporary
-storage outside the source. For a linked worktree, supply its main clone.
+and a trusted, complete local clone or bare repository. You need Git supporting
+`merge-tree --write-tree --merge-base` and writable temporary storage outside
+the source. For a linked worktree, supply its main clone.
+PRPulse uses `C:\Program Files\Git\cmd\git.exe` on Windows and `/usr/bin/git`
+elsewhere. For a different installation or `GIT_UNAVAILABLE`, set `PRPULSE_GIT`
+in the trusted launch environment to the absolute local path of the Git
+executable. Simulation skips `PATH` lookup.
 Ensure this is the intended repository. PRPulse checks commit objects and
 does not consult remotes to authenticate a repository name.
 

@@ -42,10 +42,11 @@ Commands & Options:
     --json                 Output structured brief as JSON
 
   recovery
-    --input <file>         Version 1 recovery snapshot (no GitHub or database access)
+    --input <file>         Version 1 recovery snapshot under the working directory
     --demo                 Use synthetic data instead of --input
     --simulate <mode>      Opt in to a local merge or rebase simulation at exact commits
-    --repo <dir>           Required with --simulate, one local repository per invocation
+    --repo <dir>           Required with --simulate, one repository in the working directory
+                           Use local paths without links. Set PRPULSE_GIT for a custom Git executable.
     --json                 Output the ranked queue, evidence and approval-gated job plans
 
   lab-import <run-name...>

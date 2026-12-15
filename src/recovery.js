@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { simulateRecovery } from './recovery-git.js';
-import { readRecoverySnapshot, RecoveryError } from './recovery-input.js';
+import { compare, readRecoverySnapshot, RecoveryError } from './recovery-input.js';
 
 const TIER = {
   RECOVERABLE_CONFLICT: 1, REWORK: 1, OVERLAP_UNCERTAIN: 2, NEEDS_EVIDENCE: 3,
@@ -9,10 +9,6 @@ const TIER = {
 const RESPONSE = { REQUESTED_UPDATE: 1, ACKNOWLEDGED: 2, NONE: 3, DECLINED: 4 };
 const REVIEW = { CHANGES_REQUESTED: 1, APPROVED: 2, REVIEW_REQUIRED: 3, NONE: 4, UNKNOWN: 5 };
 const ORDER = ['tier', 'response', 'review', 'latestResponse.at desc', 'updatedAt desc', 'repo', 'number'];
-
-function compare(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 function rank(a, b) {
   return a.priority.tier - b.priority.tier ||
@@ -56,7 +52,7 @@ function classify(pr, evidence, simulation) {
 }
 
 function verificationPlan(profile, affected, resultFiles) {
-  const paths = [...new Set(resultFiles ? affected.concat(resultFiles) : affected)].sort();
+  const paths = [...new Set(resultFiles ? affected.concat(resultFiles) : affected)].sort(compare);
   const fallbackAction = 'If scope expands or a check fails, review the failure and run the approved full suite.';
   if (!resultFiles) {
     const full = profile?.fallback ?? null;
@@ -141,8 +137,7 @@ export function readRecovery({ input, demo, repo, simulate }) {
       (demo && simulate !== undefined) || (simulate !== undefined && (!repo || !['merge', 'rebase'].includes(simulate)))) {
     throw new RecoveryError('USAGE', 'Use recovery --demo or recovery --input <file> [--simulate merge|rebase --repo <dir>] [--json].');
   }
-  const file = demo ? new URL('../examples/recovery.json', import.meta.url) : input;
-  const { asOf, prs, verification } = readRecoverySnapshot(file);
+  const { asOf, prs, verification } = readRecoverySnapshot(input);
   const results = simulate ? simulateRecovery(prs, repo, simulate) : new Map();
   const queue = prs.map((pr) => queueItem(pr, results.get(pr.id), verification.get(pr.repo)))
     .sort(rank).map((item, i) => ({ rank: i + 1, ...item }));

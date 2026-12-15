@@ -3,10 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeCommit } from './lab-receipts.js';
-import { RecoveryError, validPath } from './recovery-input.js';
+import { compare, recoveryPath, RecoveryError, validPath } from './recovery-input.js';
 
 const MAX_REPLAY = 64;
 const MAX_PACK = 64 * 1024 * 1024;
+const GIT = process.platform === 'win32'
+  ? { executable: 'C:\\Program Files\\Git\\cmd\\git.exe', localRoot: /^[a-z]:[/\\]/i }
+  : { executable: '/usr/bin/git', localRoot: /^\/(?![/\\])/ };
+const GIT_HELP = 'Set PRPULSE_GIT to the absolute path of a trusted Git executable or omit local simulation.';
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function fail(code, message) {
@@ -17,32 +21,35 @@ function fail(code, message) {
 // inherit its config, follow a .git file, or discover an enclosing checkout.
 function objectStore(repo, temp) {
   try {
-    if (/^[/\\]{2}/.test(repo)) throw new Error();
-    const root = fs.realpathSync(repo);
-    const git = fs.existsSync(path.join(root, '.git')) ? path.join(root, '.git') : root;
+    const root = recoveryPath(repo);
+    const dotGit = path.join(root, '.git');
+    const metadata = fs.lstatSync(dotGit, { throwIfNoEntry: false });
+    if (metadata && !metadata.isDirectory()) throw new Error();
+    const git = metadata ? dotGit : root;
     const objects = path.join(git, 'objects');
     const parent = path.basename(root).toLowerCase() === '.git' ? path.dirname(root) : root;
     const relative = path.relative(parent, temp);
     if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
       fail('TEMP_IN_REPO', 'Choose a temporary directory outside the source repository.');
     }
-    if (/^[/\\]{2}|[\r\n]/.test(root) || fs.lstatSync(git).isSymbolicLink() ||
-        !fs.lstatSync(path.join(git, 'HEAD')).isFile() || !fs.lstatSync(objects).isDirectory() ||
+    if (!fs.lstatSync(path.join(git, 'HEAD')).isFile() || !fs.lstatSync(objects).isDirectory() ||
         fs.existsSync(path.join(objects, 'info', 'alternates')) || fs.existsSync(path.join(git, 'shallow'))) {
       throw new Error();
     }
     return objects;
   } catch (err) {
     if (err instanceof RecoveryError) throw err;
-    fail('INVALID_REPO', 'Use the root of a complete local clone or bare repository without alternates.');
+    fail('INVALID_REPO', 'Use a complete clone or bare repository under the working directory without links or alternates.');
   }
 }
 
 function isolatedGit(cwd, objects) {
+  const executable = process.env.PRPULSE_GIT ?? GIT.executable;
+  if (!GIT.localRoot.test(executable)) fail('GIT_UNAVAILABLE', GIT_HELP);
   // Allowlist the runtime environment. In particular, ignore GIT_DIR, the
   // index, config injection, trace files, external drivers and replacement refs.
   const env = {
-    PATH: process.env.PATH, HOME: cwd, XDG_CONFIG_HOME: cwd, TEMP: cwd, TMP: cwd, TMPDIR: cwd,
+    PATH: path.dirname(executable), HOME: cwd, XDG_CONFIG_HOME: cwd, TEMP: cwd, TMP: cwd, TMPDIR: cwd,
     GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1',
     GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
     GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C',
@@ -56,10 +63,10 @@ function isolatedGit(cwd, objects) {
     env.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(objects.replaceAll(path.sep, '/'));
   }
   return (args, { input = '', allowOne = false, pack = false } = {}) => {
-    const child = spawnSync('git', args, {
+    const child = spawnSync(executable, args, {
       cwd, env, input, shell: false, windowsHide: true, timeout: 15000, maxBuffer: pack ? MAX_PACK : 4 * 1024 * 1024,
     });
-    if (child.error?.code === 'ENOENT') fail('GIT_UNAVAILABLE', 'Check Git on PATH or omit local simulation.');
+    if (child.error?.code === 'ENOENT') fail('GIT_UNAVAILABLE', GIT_HELP);
     if (child.error?.code === 'ETIMEDOUT') fail('GIT_TIMEOUT', 'A Git step exceeded 15 seconds. Retry with a smaller history.');
     if (child.error?.code === 'ENOBUFS') fail('GIT_LIMIT', 'Local Git output exceeded the simulation limits. Inspect manually.');
     if (child.error || (child.status !== 0 && !(allowOne && child.status === 1))) {
@@ -85,7 +92,7 @@ function files(parts) {
   if (paths.length > 10000 || !paths.every(validPath)) {
     fail('INVALID_PATH', 'Expected at most 10000 printable, relative Git paths.');
   }
-  return [...new Set(paths)].sort();
+  return [...new Set(paths)].sort(compare);
 }
 
 function diff(git, left, right) {

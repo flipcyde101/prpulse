@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { commandArgv, completionTime, normalizeCommit } from './lab-receipts.js';
 
 const MAX_BYTES = 1024 * 1024;
@@ -13,6 +14,41 @@ export class RecoveryError extends Error {
     super(message);
     this.code = code;
   }
+}
+
+// Preserve the same code-unit order on every host, independent of locale.
+export function compare(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function requireLocal(value) {
+  if (!value || UNSAFE_TEXT.test(value) || /^[/\\]{2}/.test(value)) {
+    throw new Error('Expected a local path.');
+  }
+}
+
+// The caller chooses the workspace before invoking the CLI. Resolve each
+// component from an actual directory entry, without following links.
+export function recoveryPath(value) {
+  const cwd = process.cwd();
+  requireLocal(cwd);
+  requireLocal(value);
+  const relative = path.relative(cwd, value);
+  const parts = relative.split(path.sep);
+  if (path.isAbsolute(relative) || parts.includes('..')) {
+    throw new Error('Expected a path inside the working directory.');
+  }
+  let current = fs.realpathSync(cwd);
+  requireLocal(current);
+  if (!relative) return current;
+  for (const part of parts) {
+    const entry = fs.readdirSync(current, { withFileTypes: true }).find((item) => item.name === part);
+    if (!entry || entry.isSymbolicLink()) throw new Error('Expected a local entry without links.');
+    current = path.join(current, entry.name);
+  }
+  return current;
 }
 
 function check(ok, where) {
@@ -58,7 +94,7 @@ export function validPath(file) {
 function paths(files, where) {
   if (files === undefined) return null;
   check(list(files, where, 10000).every(validPath), where + ' (expected relative Git paths)');
-  return [...new Set(files)].sort();
+  return [...new Set(files)].sort(compare);
 }
 
 function readPr(pr, index, asOf) {
@@ -95,7 +131,7 @@ function readPr(pr, index, asOf) {
     const at = timestamp(response.at, field + '.at');
     check(at <= updatedAt, field + '.at (later than updatedAt)');
     return { author, kind, at };
-  }).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  }).sort((a, b) => compare(b.at, a.at));
   check(history.every((item, i) => item.at !== history[i - 1]?.at), where + '.maintainerResponses (ambiguous time)');
   return {
     id: repo + '#' + pr.number, repo, number: pr.number, headOid, baseOid, state: pr.state,
@@ -146,14 +182,15 @@ export function parseRecoverySnapshot(input) {
 export function readRecoverySnapshot(file) {
   let data;
   try {
-    if (typeof file === 'string' && /^[/\\]{2}/.test(file)) throw new Error();
-    const stat = fs.statSync(file);
+    // The bundled demo is fixed at install time and needs no workspace access.
+    const source = file === undefined ? new URL('../examples/recovery.json', import.meta.url) : recoveryPath(file);
+    const stat = fs.lstatSync(source);
     if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error();
-    const bytes = fs.readFileSync(file);
+    const bytes = fs.readFileSync(source);
     if (bytes.length > MAX_BYTES) throw new Error();
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new RecoveryError('INPUT_ERROR', 'Supply a readable UTF-8 JSON file up to 1 MiB with --input.');
+    throw new RecoveryError('INPUT_ERROR', 'Supply a readable UTF-8 JSON file up to 1 MiB under the working directory without links.');
   }
   return parseRecoverySnapshot(data);
 }

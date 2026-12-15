@@ -23,7 +23,12 @@ async function cli(...args) {
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prpulse-offline-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const previous = process.cwd();
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(previous);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   const file = path.join(dir, 'input.json');
   async function run(snapshot, ...flags) {
     const data = typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot);
@@ -68,6 +73,30 @@ it('discovers recovery and gives identical bundled, supplied and shuffled snapsh
   assert.equal(queue[3].evidence.supersededBy, 'e'.repeat(40));
   assert.ok(queue.slice(1).every((r) => r.job === null));
   assert.doesNotMatch(result.stdout, /probability|confidence|%/i);
+});
+
+it('confines snapshots to the working directory, including absolute paths and directory links', async (t) => {
+  const { dir } = fixture(t);
+  const workspace = path.join(dir, 'work');
+  const other = path.join(dir, 'work-other');
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(other);
+  const outside = path.join(other, 'snapshot.json');
+  fs.copyFileSync(example, outside);
+  fs.symlinkSync(other, path.join(workspace, 'linked'), 'junction');
+  process.chdir(workspace);
+  fs.copyFileSync(example, 'snapshot.json');
+  const listings = t.mock.method(fs, 'readdirSync');
+  for (const file of [outside, '../work-other/snapshot.json', 'bad\nname/../snapshot.json', 'linked/snapshot.json']) {
+    const result = await cli('recovery', '--input', file, '--json');
+    assert.equal(result.exit, 1, file);
+    assert.equal(result.stdout, '');
+    assert.equal(JSON.parse(result.stderr).error.code, 'INPUT_ERROR');
+    if (file !== 'linked/snapshot.json') assert.equal(listings.mock.callCount(), 0, 'reject before directory access');
+  }
+  const retry = await cli('recovery', '--input', './snapshot.json', '--json');
+  assert.equal(retry.exit, 0, retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).queue.length, demo.prs.length);
 });
 
 it('orders by maintainer request, review, response time, activity and stable PR identity', async (t) => {
@@ -159,6 +188,19 @@ it('refuses ambiguous options, implicit local access and cross-repository simula
   assert.equal(JSON.parse(refused.stderr).error.code, 'INVALID_SIMULATION');
   const invalidRepo = await run(demo, '--simulate', 'merge', '--repo', dir);
   assert.equal(JSON.parse(invalidRepo.stderr).error.code, 'INVALID_REPO');
+  // The bare repository layout needs both a regular HEAD and an objects directory.
+  for (const type of ['directory', 'file']) {
+    const repo = path.join(dir, 'both-' + type);
+    fs.mkdirSync(repo);
+    for (const name of ['HEAD', 'objects']) {
+      const file = path.join(repo, name);
+      if (type === 'directory') fs.mkdirSync(file);
+      else fs.writeFileSync(file, '');
+    }
+    const malformed = await run(demo, '--simulate', 'merge', '--repo', repo);
+    assert.equal(malformed.exit, 1);
+    assert.equal(JSON.parse(malformed.stderr).error.code, 'INVALID_REPO');
+  }
   const retry = await run(demo);
   assert.equal(retry.exit, 0, retry.stderr);
 });
