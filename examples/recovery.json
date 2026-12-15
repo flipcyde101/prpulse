@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-15T12:00:00Z",
+  "prs": [
+    {
+      "repo": "example/widget",
+      "number": 21,
+      "state": "OPEN",
+      "baseOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "updatedAt": "2026-12-14T12:00:00Z",
+      "maintainerResponses": [
+        { "author": "alex", "kind": "ACKNOWLEDGED", "at": "2026-12-14T10:00:00Z" }
+      ],
+      "reviewDecision": "APPROVED",
+      "mergeable": "MERGEABLE",
+      "changedFiles": ["src/cache.js"],
+      "upstreamFiles": ["src/cache.js", "docs/cache.md"]
+    },
+    {
+      "repo": "example/widget",
+      "number": 42,
+      "state": "OPEN",
+      "baseOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headOid": "cccccccccccccccccccccccccccccccccccccccc",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "maintainerResponses": [
+        { "author": "alex", "kind": "ACKNOWLEDGED", "at": "2026-12-10T10:00:00Z" },
+        { "author": "sam", "kind": "REQUESTED_UPDATE", "at": "2026-12-15T09:00:00Z" }
+      ],
+      "reviewDecision": "CHANGES_REQUESTED",
+      "mergeable": "CONFLICTING",
+      "changedFiles": ["src/parser.js", "test/parser.test.js"],
+      "upstreamFiles": ["src/parser.js"],
+      "conflictFiles": ["src/parser.js"]
+    },
+    {
+      "repo": "example/widget",
+      "number": 33,
+      "state": "OPEN",
+      "baseOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headOid": "dddddddddddddddddddddddddddddddddddddddd",
+      "updatedAt": "2026-12-14T09:30:00Z",
+      "reviewDecision": "NONE",
+      "mergeable": "UNKNOWN",
+      "changedFiles": ["src/index.js"],
+      "upstreamFiles": ["src/index.js"],
+      "supersededBy": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
+      "repo": "example/widget",
+      "number": 19,
+      "state": "MERGED",
+      "baseOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headOid": "ffffffffffffffffffffffffffffffffffffffff",
+      "updatedAt": "2026-12-13T17:45:00Z",
+      "reviewDecision": "APPROVED"
+    }
+  ],
+  "verification": [
+    {
+      "repo": "example/widget",
+      "suites": [
+        {
+          "id": "unit",
+          "covers": ["src/cache.js", "src/parser.js", "test/parser.test.js"],
+          "command": ["node", "--test", "test/cache.test.js", "test/parser.test.js"]
+        },
+        {
+          "id": "parser",
+          "covers": ["src/parser.js", "test/parser.test.js"],
+          "command": ["node", "--test", "test/parser.test.js"]
+        }
+      ],
+      "fallback": { "id": "full", "command": ["node", "--test"] }
+    }
+  ]
+}

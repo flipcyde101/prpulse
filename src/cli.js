@@ -5,6 +5,8 @@ import { buildBrief, formatBriefText } from './brief.js';
 import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
 import { readLabReceipts } from './lab-receipts.js';
+import { RecoveryError } from './recovery-input.js';
+import { formatRecovery, readRecovery } from './recovery.js';
 import { DEFAULT_AUTHOR, defaultProjectsDir, syncPrs } from './sync.js';
 
 const pkg = JSON.parse(
@@ -17,6 +19,8 @@ Usage:
   prpulse sync [options]                 Fetch open PRs, scan local repos, and update SQLite cache
   prpulse list [options]                 Print prioritized table of synced PRs
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
+  prpulse recovery --input <file>        Rank offline PRs and plan isolated repairs
+  prpulse recovery --demo                Try the bundled recovery snapshot
   prpulse lab-import <run-name...>       Import verified terminal lab receipts
   prpulse lab-list --json                Read stored receipts without syncing GitHub
   prpulse actions-evidence --input <file>  Relate supplied GitHub Actions evidence to the synced PR (read-only)
@@ -37,6 +41,13 @@ Commands & Options:
     --db <path>            Override SQLite database path
     --json                 Output structured brief as JSON
 
+  recovery
+    --input <file>         Version 1 recovery snapshot (no GitHub or database access)
+    --demo                 Use synthetic data instead of --input
+    --simulate <mode>      Opt in to a local merge or rebase simulation at exact commits
+    --repo <dir>           Required with --simulate, one local repository per invocation
+    --json                 Output the ranked queue, evidence and approval-gated job plans
+
   lab-import <run-name...>
     --lab-dir <dir>        Lab directory containing queue.json, requests, and runs
     --db <path>            Override SQLite database path
@@ -56,6 +67,15 @@ Global Options:
   -v, --version            Show version number
 `;
 
+function recoveryFailure(err, json, stderr) {
+  const { code, message } = err instanceof RecoveryError ? err : new RecoveryError(
+    'RECOVERY_IO', 'Check local repository access and writable temporary storage, then retry.'
+  );
+  stderr.write(json ? JSON.stringify({ schemaVersion: 1, error: { code, message } }) + '\n' :
+    'Error [' + code + ']: ' + message + '\n');
+  return 1;
+}
+
 /**
  * Run the prpulse CLI with given argv and optional dependency overrides.
  */
@@ -68,6 +88,7 @@ export async function runCli(
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
+      tokens: true,
       options: {
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
@@ -78,9 +99,16 @@ export async function runCli(
         db: { type: 'string' },
         'lab-dir': { type: 'string' },
         input: { type: 'string' },
+        demo: { type: 'boolean' },
+        simulate: { type: 'string' },
+        repo: { type: 'string' },
       },
     });
   } catch (err) {
+    if (argv[0] === 'recovery') {
+      return recoveryFailure(new RecoveryError('USAGE', 'Check recovery options with prpulse recovery --help.'),
+        argv.includes('--json'), stderr);
+    }
     stderr.write(`Error: ${err.message}\n\n${HELP_TEXT}`);
     return 1;
   }
@@ -98,6 +126,26 @@ export async function runCli(
   }
 
   const [command, ...rest] = positionals;
+
+  if (command === 'recovery') {
+    try {
+      const options = parsed.tokens.filter((token) => token.kind === 'option').map((token) => token.name);
+      if (rest.length || options.length !== new Set(options).size ||
+          options.some((name) => !['input', 'demo', 'simulate', 'repo', 'json'].includes(name))) {
+        throw new RecoveryError('USAGE', 'Use only recovery options, once each. See prpulse recovery --help.');
+      }
+      const result = readRecovery(values);
+      stdout.write((values.json ? JSON.stringify(result, null, 2) : formatRecovery(result)) + '\n');
+      return result.failedSimulations ? 2 : 0;
+    } catch (err) {
+      return recoveryFailure(err, values.json, stderr);
+    }
+  }
+
+  if (values.demo || values.repo !== undefined || values.simulate !== undefined) {
+    stderr.write('Error: --demo, --repo and --simulate are only available for recovery.\n');
+    return 1;
+  }
 
   try {
     if (command === 'lab-import') {
