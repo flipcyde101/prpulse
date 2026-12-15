@@ -62,10 +62,10 @@ function fixture(t) {
   git(['config', 'merge.guard.driver', 'false']);
   git(['update-ref', 'refs/replace/' + base, ancestor]);
 
-  function simulate(mode, heads, { baseOid = base, verification, extraEnv = {} } = {}) {
+  function simulate(mode, heads, { baseOid = base, verification, reviewDecision, extraEnv = {} } = {}) {
     const prs = heads.map((headOid, i) => ({
       repo: 'example/widget', number: i + 1, baseOid, headOid, state: 'OPEN', updatedAt,
-      changedFiles: ['stale.txt'], upstreamFiles: [], mergeable: 'MERGEABLE',
+      changedFiles: ['stale.txt'], upstreamFiles: [], mergeable: 'MERGEABLE', reviewDecision,
     }));
     fs.writeFileSync(input, JSON.stringify({ schemaVersion: 1, asOf: updatedAt, prs, verification }));
     const before = manifest(repo);
@@ -121,6 +121,27 @@ it('merges exact local commits, separating conflicts, squash equivalents, clean 
   assert.deepEqual(uncertain.evidence.overlapFiles, [filename]);
   assert.equal(landed.status, 'LANDED');
   for (const item of [replaced, merged, uncertain, landed]) assert.equal(item.job, null);
+});
+
+it('keeps targeted verification for requested changes after a clean simulation with known paths', (t) => {
+  const { commit, original, ancestor, simulate } = fixture(t);
+  const head = commit({ ...original, 'feature.js': 'export const enabled = true;' }, ancestor);
+  const targeted = { id: 'feature', covers: ['feature.js'], command: ['node', '--test', 'feature.test.js'] };
+  const fallback = { id: 'full', command: ['node', '--test'] };
+  const verification = [{ repo: 'example/widget', suites: [targeted], fallback }];
+  for (const mode of ['merge', 'rebase']) {
+    const report = simulate(mode, [head], { verification, reviewDecision: 'CHANGES_REQUESTED' });
+    assert.equal(report.exit, 0, JSON.stringify(report));
+    const [row] = report.rows;
+    assert.equal(row.simulation.outcome, 'CLEAN');
+    assert.deepEqual(row.simulation.resultFiles, ['feature.js']);
+    assert.equal(row.status, 'REWORK');
+    const plan = row.job.verification;
+    assert.deepEqual(plan.paths, ['feature.js']);
+    assert.equal(plan.selection, 'TARGETED');
+    assert.deepEqual(plan.primary, targeted);
+    assert.deepEqual(plan.fallback, fallback);
+  }
 });
 
 it('requires the full suite when a conflict obscures the result of an upstream rename', (t) => {
