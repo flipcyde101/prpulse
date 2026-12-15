@@ -10,6 +10,8 @@ Once you have more than a handful of open pull requests across other people's pr
 
 prpulse asks GitHub once, sorts every open PR into one of five states, and puts the ones that need action at the top. For any single PR, `prpulse brief` collects the unresolved review threads, failing checks and merge state into one page.
 
+For an offline first look at the [Recovery Manager](#recovery-manager), run `node bin/prpulse.js recovery --demo` from this checkout. Only Node.js 24 or newer is required for the demo.
+
 ## 30-second quick start
 
 Needs Node.js 24 or newer, `git`, and the GitHub CLI signed in (`gh auth status`). prpulse only reads from GitHub; it never comments, pushes or merges.
@@ -95,6 +97,138 @@ prpulse brief https://github.com/owner/repo/pull/42 --json
 ```
 
 `--projects-dir` defaults to the `PRPULSE_PROJECTS_DIR` environment variable, or the current directory when that is unset. `sync` reads at most 100 open PRs. The cache is a SQLite file at `~/.prpulse/prpulse.db`; override it with `--db <path>` or the `PRPULSE_DB` environment variable.
+
+## Recovery Manager
+
+Use `recovery` to decide which stalled PRs still warrant work. It reads a versioned
+snapshot and prints a ranked queue. It skips GitHub, SQLite and project scans.
+No sign-in, network connection or write access to a source repository is needed.
+
+```bash
+node bin/prpulse.js recovery --demo
+node bin/prpulse.js recovery --input examples/recovery.json --json
+```
+
+Both commands use the same [synthetic snapshot](./examples/recovery.json).
+Expect four rows. `example/widget#42` comes first with a reported conflict,
+a maintainer request and the `parser` test suite. #21 needs an overlap check,
+#19 was merged, and #33 has a reported replacement. Only #42 has a job.
+The example commit IDs are placeholders. Replace them before simulation.
+
+### Prepare a snapshot
+
+Start in a trusted local directory containing the snapshot and, for simulation,
+the clone. The working directory limits what an agent can select with
+`--input` and `--repo`. Use exact names, relative or absolute, within that
+directory. Links, junctions and network paths are rejected. The bundled
+`--demo` works from any directory.
+
+Use a local UTF-8 JSON file up to 1 MiB. Set `schemaVersion` to `1`, `asOf` to
+the capture time in UTC and `prs` to an array of up to 100 records. Use UTC
+timestamps ending in `Z`. Only the fields below and the optional top-level
+`verification` array are accepted. Leave out credentials, raw comments, logs,
+local paths and any sensitive command arguments.
+
+| PR fields | Meaning |
+| --- | --- |
+| `repo`, `number`, `state` | Required. An owner/repository name, positive PR number and `OPEN`, `CLOSED` or `MERGED`. Each repository and number pair must be unique. |
+| `baseOid`, `headOid` | Required. Full 40-digit hexadecimal commit IDs for the target tip and PR tip. Branch names, tags and abbreviations cannot serve as pins. |
+| `updatedAt` | Required. Last PR activity, at or before `asOf`. |
+| `maintainerResponses` | Optional array of `{ "author": "sam", "kind": "REQUESTED_UPDATE", "at": "2026-12-15T09:00:00Z" }`. Use distinct times through `updatedAt`. The newest response wins. Other kinds are `ACKNOWLEDGED` and `DECLINED`. |
+| `reviewDecision`, `mergeable` | Optional. Use `CHANGES_REQUESTED`, `APPROVED`, `REVIEW_REQUIRED`, `NONE` or `UNKNOWN` for review and `CONFLICTING`, `MERGEABLE` or `UNKNOWN` for merge state. Missing values mean unknown. |
+| `changedFiles`, `upstreamFiles`, `conflictFiles` | Optional arrays of relative Git paths. Compare the common ancestor to the head and base respectively, then record any conflict paths. Use both names of a rename. Omit unknown lists. An empty array explicitly means none. |
+| `supersededBy` | Optional full replacement commit ID. Supply only for a confirmed replacement. This remains a snapshot assertion, even during simulation. |
+
+### Read the queue
+
+`--json` returns `schemaVersion`, `asOf`, `mode`, `order`, `failedSimulations` and
+`queue`. Each row includes the pins, rank, priority components, reason, evidence,
+optional simulation and optional job. The priority numbers are ordering rules.
+
+1. Tier 1 contains `RECOVERABLE_CONFLICT` and `REWORK`. These are the only job candidates.
+2. Tier 2 holds `OVERLAP_UNCERTAIN`. Shared paths warrant an intent check even when Git combines both edits cleanly.
+3. Tier 3 holds `NEEDS_EVIDENCE` and `SIMULATION_FAILED`. Fill the gaps and rerun.
+4. Tier 4 is `CLEAN`. CI, approvals and current merge readiness still need checking.
+5. Tier 5 sets aside `LANDED`, `SUPERSEDED`, `NO_CHANGES`, `CLOSED` and `DECLINED`.
+
+Within each tier, requests for updates precede acknowledgements, missing
+responses and declines. Review order follows the table above. Ties use newest
+maintainer response, newest activity, lowercase repository and numeric PR
+number, in that order. Reordering the snapshot leaves ranks unchanged.
+
+### Simulate exact commits locally
+
+For a snapshot covering one repository, point both flags at an explicit mode
+and a trusted, complete local clone or bare repository. You need Git supporting
+`merge-tree --write-tree --merge-base` and writable temporary storage outside
+the source. For a linked worktree, supply its main clone.
+PRPulse uses `C:\Program Files\Git\cmd\git.exe` on Windows and `/usr/bin/git`
+elsewhere. For a different installation or `GIT_UNAVAILABLE`, set `PRPULSE_GIT`
+in the trusted launch environment to the absolute local path of the Git
+executable. Simulation skips `PATH` lookup.
+Ensure this is the intended repository. PRPulse checks commit objects and
+does not consult remotes to authenticate a repository name.
+
+```bash
+node bin/prpulse.js recovery --input snapshot.json --repo ./widget --simulate merge --json
+node bin/prpulse.js recovery --input snapshot.json --repo ./widget --simulate rebase
+```
+
+The file and conflict evidence now comes from the pinned Git objects.
+The recorded PR state, review and responses stay visible. A head reachable
+from the base has landed. If a nonempty change merges cleanly to the exact
+base tree, its net effect is already present. This catches equivalent squash
+changes before replay. Otherwise merge mode uses Git's three-way merge.
+Rebase mode replays up to 64 linear commits in order, skipping empty results
+and reporting the first conflict and stopping commit. This models the tree
+changes only. Custom drivers, hooks and interactive rebase choices are excluded.
+
+PRPulse reads the local object store with isolated Git settings. It copies
+the required snapshots into a temporary bare repository before writing merge
+objects or synthetic replay commits. It never checks out, fetches, pushes,
+changes source refs or the index, or runs any command supplied in the input.
+The temporary store is removed after each PR. Shallow or alternate-backed
+clones, ambiguous merge bases and unsupported paths require manual review.
+Limits include 15 seconds per Git step, 4 MiB of text output per step,
+64 MiB per snapshot pack and 10,000 paths per list.
+
+### Approve and verify a repair
+
+Every proposed job starts in `AWAITING_APPROVAL`. Confirm the repository,
+both pins and requested change before authorizing local work. The suggested
+workspace and branch include a digest of repository, PR number, both pins and
+strategy. Reserve them exclusively in an isolated clone. Stop if either name
+is occupied or a pin has moved. Push, PR changes, closure and integration
+require separate approval. The command only prints plans.
+
+Use one `verification` entry per repository with `repo`, `suites` and `fallback`.
+Each suite declares an `id`, a `command` argument array and the exact paths it
+`covers`. The full fallback needs just an ID and command. PRPulse chooses the
+suite covering all changed, conflicting and resulting paths with the fewest
+declared paths, breaking ties by ID. If no single suite covers them, start
+with the full fallback. Without a profile, `MANUAL` requires a human to select
+tests. Treat every suggested argument as untrusted data. Review the suite
+again if the repair touches other paths.
+
+When a local merge or rebase stops on a conflict, `resultFiles` is `null`.
+An upstream rename may have moved another edit to a different path. The plan
+keeps the known paths, marks `verification.pathsComplete` as `false` and requires
+the full suite. Without a profile, `MANUAL` holds the job until someone identifies
+the full suite. Snapshot-only plans still use the supplied paths.
+
+### Retry safely
+
+- Exit 0 means a report was generated, including any conflicts or holds.
+- Exit 1 means the command, input or repository needs correction. With
+  `--json`, read `error.code` and `error.message` on stderr. Check the example,
+  path and permissions, then rerun the same command.
+- Exit 2 preserves the queue on stdout. Inspect each failed row's
+  `simulation.error`. For `MISSING_COMMIT`, check both pins against a complete
+  local clone. For `UNSUPPORTED_REBASE`, try `--simulate merge`. Failed rows
+  never use stale path lists or produce repair jobs.
+
+Run `node --test test/recovery.test.js test/recovery-git.test.js` for an
+offline exercise using synthetic snapshots and disposable Git repositories.
 
 ## Lab test receipts
 

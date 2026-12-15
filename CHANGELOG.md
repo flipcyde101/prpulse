@@ -4,6 +4,9 @@ All notable changes to prpulse are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- `recovery` ranks an offline PR snapshot, explains overlap and supersession, and suggests isolated repair plans. Try `recovery --demo` or opt in to local merge and rebase simulations with pinned commits.
+
 ### Changed
 - README documents installing from npm and uses it in the quick start.
 
