@@ -130,7 +130,8 @@ Choose one of `owner/repo#number`, `--input <file>` or `--demo`. Targets and
 linked IDs use a number from 1 to 2147483647 with no leading zeros.
 To add context offline, take the `snapshot` object from `--json` or copy the
 [demo](./src/catch-up/demo.json). Use a local UTF-8 JSON file up to 1 MiB under
-the working directory without links. Decisions apply as of the capture time.
+the working directory without links. Each object must have unique field names
+after decoding JSON escapes. Decisions apply as of the capture time.
 
 Required fields are `schemaVersion` set to `1`, UTC `asOf` and `prs` containing
 exactly one [Recovery Manager PR](#prepare-a-snapshot). Use full commit IDs and

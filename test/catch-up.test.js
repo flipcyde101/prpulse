@@ -101,7 +101,7 @@ it('uses positive evidence and never equates quiet, overlap or a clean merge wit
   assert.equal(report({ ci: { ...demo.ci, state: 'FAILURE' } }).decision, 'REVISE');
 });
 
-it('rejects unsafe, malformed or ambiguous snapshots without echoing input or writing files', async (t) => {
+function inputDirectory(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prpulse-catch-up-'));
   const previous = process.cwd();
   process.chdir(dir);
@@ -109,6 +109,46 @@ it('rejects unsafe, malformed or ambiguous snapshots without echoing input or wr
     process.chdir(previous);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  return dir;
+}
+
+for (const key of ['kind', 'k\\u0069nd']) {
+  it('rejects a duplicate ' + key + ' that would erase a hold', async (t) => {
+    inputDirectory(t);
+    const text = JSON.stringify(demo).replace('"kind":"API_CHANGED"', '"kind":"HOLD","' + key + '":"CURRENT"');
+    fs.writeFileSync('input.json', text);
+    const result = await cli(['--input', 'input.json', '--json']);
+    assert.equal(result.exit, 1);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(JSON.parse(result.stderr), { schemaVersion: 1, error: {
+      code: 'INPUT_ERROR', message: 'Supply a readable UTF-8 JSON file up to 1 MiB under the working directory without links.',
+    } });
+  });
+}
+
+it('scopes duplicate fields to each object, including responses inside arrays', async (t) => {
+  inputDirectory(t);
+  const responses = [
+    { author: 'sam', kind: 'ACKNOWLEDGED', at: '2026-12-09T09:00:00Z' },
+    { author: 'sam', kind: 'REQUESTED_UPDATE', at: pr.updatedAt },
+  ];
+  const text = JSON.stringify({
+    ...demo, intent: { ...demo.intent, kind: 'HOLD' },
+    prs: [{ ...pr, changedFiles: ['src/}"kind"{.js'], maintainerResponses: responses }],
+  });
+  fs.writeFileSync('input.json', text);
+  const valid = await cli(['--input', 'input.json', '--json']);
+  assert.equal(valid.exit, 0, valid.stderr);
+  assert.equal(JSON.parse(valid.stdout).decision, 'WAIT');
+  fs.writeFileSync('input.json', text.replace('"kind":"ACKNOWLEDGED"', '"\\u006bind":"DECLINED", "kind":"ACKNOWLEDGED"'));
+  const invalid = await cli(['--input', 'input.json', '--json']);
+  assert.equal(invalid.exit, 1);
+  assert.equal(invalid.stdout, '');
+  assert.equal(JSON.parse(invalid.stderr).error.code, 'INPUT_ERROR');
+});
+
+it('rejects unsafe, malformed or ambiguous snapshots without echoing input or writing files', async (t) => {
+  const dir = inputDirectory(t);
   const response = { author: 'sam', at: pr.updatedAt, kind: 'DECLINED' };
   for (const data of [
     '{' + privateData, ' '.repeat(1024 * 1024 + 1), Buffer.from([0xff]), null,

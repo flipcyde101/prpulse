@@ -1,7 +1,7 @@
 import { readSnapshotFile, RecoveryError } from '../recovery-input.js';
 import { assessRecovery } from '../recovery.js';
 import { githubSnapshot, queryGitHub } from './github.js';
-import { parseCatchUp, parseTarget } from './input.js';
+import { parseCatchUp, parseCatchUpJson, parseTarget } from './input.js';
 
 function time(at) {
   return at.replace(/\.0+Z$/, 'Z');
@@ -140,6 +140,6 @@ export async function readCatchUp({ input, demo }, targets, execGh) {
       throw new RecoveryError('GITHUB_RESPONSE', 'Could not verify GitHub evidence for this PR. Check the target and retry.');
     }
   }
-  const snapshot = readSnapshotFile(input, new URL('./demo.json', import.meta.url));
+  const snapshot = readSnapshotFile(input, new URL('./demo.json', import.meta.url), parseCatchUpJson);
   return buildCatchUp(snapshot, demo ? 'demo' : 'input');
 }

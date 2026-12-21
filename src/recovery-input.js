@@ -179,7 +179,7 @@ export function parseRecoverySnapshot(input) {
   return { asOf, prs, verification };
 }
 
-export function readSnapshotFile(file, demo) {
+export function readSnapshotFile(file, demo, parse = JSON.parse) {
   try {
     // The bundled demo is fixed at install time and needs no workspace access.
     const source = file === undefined ? demo : recoveryPath(file);
@@ -187,7 +187,7 @@ export function readSnapshotFile(file, demo) {
     if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error();
     const bytes = fs.readFileSync(source);
     if (bytes.length > MAX_BYTES) throw new Error();
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new RecoveryError('INPUT_ERROR', 'Supply a readable UTF-8 JSON file up to 1 MiB under the working directory without links.');
   }

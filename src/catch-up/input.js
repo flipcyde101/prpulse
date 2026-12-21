@@ -4,6 +4,24 @@ const CI = ['SUCCESS', 'FAILURE', 'ERROR', 'PENDING', 'EXPECTED', 'NONE'];
 const MERGE = ['CLEAN', 'BEHIND', 'BLOCKED', 'DIRTY', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', 'UNSTABLE'];
 const INTENT = ['CURRENT', 'DESIGN_CHANGED', 'API_CHANGED', 'COMPETING_OPEN', 'VERIFIED_REPLACEMENT', 'HOLD', 'DECLINED'];
 
+// JSON.parse validates the bounded file but keeps only the last value for each key.
+// Scan complete strings and object boundaries in the original text before using that result.
+export function parseCatchUpJson(text) {
+  const snapshot = JSON.parse(text);
+  const objects = [];
+  for (const [token, name, colon] of text.matchAll(/[{}]|("(?:[^"\\]|\\.)*")\s*(:)?/g)) {
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (colon) {
+      const keys = objects.at(-1);
+      const key = JSON.parse(name);
+      if (keys.has(key)) throw new SyntaxError('Duplicate JSON field.');
+      keys.add(key);
+    }
+  }
+  return snapshot;
+}
+
 // GitHub GraphQL uses a signed Int. Never accept a URL, implicit repo or gh field syntax.
 export function parseTarget(value) {
   const match = typeof value === 'string' &&
