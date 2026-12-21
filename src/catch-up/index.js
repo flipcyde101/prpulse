@@ -1,6 +1,7 @@
 import { readSnapshotFile, RecoveryError } from '../recovery-input.js';
 import { assessRecovery } from '../recovery.js';
-import { parseCatchUp } from './input.js';
+import { githubSnapshot, queryGitHub } from './github.js';
+import { parseCatchUp, parseTarget } from './input.js';
 
 function time(at) {
   return at.replace(/\.0+Z$/, 'Z');
@@ -74,9 +75,11 @@ function decide({ pr, ciState, issues, intentStatus, snapshot }) {
     return advice('UNKNOWN', status === 'NO_CHANGES' ? 'No net file changes were reported.' : 'Upstream changed overlapping paths.',
       'Behavioral equivalence is unverified.', 'Compare the intended behavior on head and base.');
   }
-  if (latest?.updatedAt > pr.updatedAt && !intent && !(repro && latest.commentAt > pr.updatedAt)) {
+  const unreviewed = issues.find((issue) => issue.updatedAt > pr.updatedAt &&
+    !(issue.reproduction && issue.state === 'OPEN' && issue.commentAt === issue.updatedAt));
+  if (unreviewed && !intent) {
     return advice('UNKNOWN', 'Linked issue activity is newer than the PR.',
-      'The impact on scope is unknown.', 'Read ' + latest.id + ' for a new reproduction or requirement.');
+      'The impact on scope is unknown.', 'Read ' + unreviewed.id + ' for a new reproduction or requirement.');
   }
   if (ciState === 'FAILURE' || ciState === 'ERROR') {
     return advice('REVISE', 'CI failed on this head.', 'The cause is unknown.', 'Inspect the first failing check for this commit.');
@@ -124,9 +127,18 @@ export function formatCatchUp(report) {
   ].join('\n');
 }
 
-export function readCatchUp({ input, demo }, targets) {
-  if (targets.length || (input !== undefined) === Boolean(demo)) {
-    throw new RecoveryError('USAGE', 'Use catch-up --demo or catch-up --input <file> [--json].');
+export async function readCatchUp({ input, demo }, targets, execGh) {
+  const target = parseTarget(targets[0]);
+  if (targets.length + Number(input !== undefined) + Number(Boolean(demo)) !== 1 || (targets.length && !target)) {
+    throw new RecoveryError('USAGE', 'Use catch-up owner/repo#number, catch-up --demo or catch-up --input <file> [--json].');
+  }
+  if (target) {
+    const stdout = await queryGitHub(target, execGh);
+    try {
+      return buildCatchUp(githubSnapshot(target, stdout), 'github');
+    } catch {
+      throw new RecoveryError('GITHUB_RESPONSE', 'Could not verify GitHub evidence for this PR. Check the target and retry.');
+    }
   }
   const snapshot = readSnapshotFile(input, new URL('./demo.json', import.meta.url));
   return buildCatchUp(snapshot, demo ? 'demo' : 'input');

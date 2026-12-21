@@ -20,7 +20,8 @@ Usage:
   prpulse sync [options]                 Fetch open PRs, scan local repos, and update SQLite cache
   prpulse list [options]                 Print prioritized table of synced PRs
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
-  prpulse catch-up --input <file>        Decide whether to resume one PR
+  prpulse catch-up owner/repo#number     Read one GitHub PR and its linked issues
+  prpulse catch-up --input <file>        Decide whether to resume one PR offline
   prpulse catch-up --demo                Try the four-line catch-up brief
   prpulse recovery --input <file>        Rank offline PRs and plan isolated repairs
   prpulse recovery --demo                Try the bundled recovery snapshot
@@ -142,7 +143,7 @@ export async function runCli(
       if (options.length !== new Set(options).size || options.some((name) => !['input', 'demo', 'json'].includes(name))) {
         throw new RecoveryError('USAGE', 'Use only catch-up options, once each. See prpulse catch-up --help.');
       }
-      const result = readCatchUp(values, rest);
+      const result = await readCatchUp(values, rest, execGh);
       stdout.write((values.json ? JSON.stringify(result, null, 2) : formatCatchUp(result)) + '\n');
       return 0;
     } catch (err) {

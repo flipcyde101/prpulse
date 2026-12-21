@@ -84,6 +84,8 @@ it('uses positive evidence and never equates quiet, overlap or a clean merge wit
   assert.equal(report().decision, 'CONTINUE');
   assert.equal(report({ issues: [issue] }, { reviewDecision: 'NONE' }).decision, 'CONTINUE');
   assert.equal(report({ issues: [{ ...issue, reproduction: undefined }] }).decision, 'UNKNOWN');
+  const otherIssue = { ...issue, id: 'example/widget#18', reproduction: undefined };
+  assert.match(report({ issues: [issue, otherIssue] }).next, /Read example\/widget#18/);
   for (const field of ['issues', 'unresolvedThreads', 'ci', 'isDraft', 'mergeStateStatus']) {
     assert.equal(report({ [field]: undefined }).decision, 'UNKNOWN', field);
   }
@@ -130,4 +132,127 @@ it('rejects unsafe, malformed or ambiguous snapshots without echoing input or wr
   }
   assert.equal(JSON.parse((await cli(['--input', file, '--json'])).stderr).error.code, 'INPUT_ERROR');
   assert.deepEqual(fs.readdirSync(dir), ['input.json']);
+});
+
+const target = 'Example/Widget#42';
+const page = (...nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
+
+function github(fields = {}) {
+  const repository = { nameWithOwner: 'example/widget' };
+  const pullRequest = {
+    number: pr.number, state: pr.state, updatedAt: pr.updatedAt, headRefOid: pr.headOid, baseRefOid: pr.baseOid,
+    mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', isDraft: false, reviewDecision: 'APPROVED',
+    commits: { nodes: [{ commit: { oid: pr.headOid, statusCheckRollup: { state: 'SUCCESS' } } }] },
+    reviewThreads: page({ isResolved: true }),
+    closingIssuesReferences: page(),
+    ...fields,
+  };
+  return { data: { repository: { ...repository, pullRequest } } };
+}
+
+async function live(fields) {
+  const result = await cli([target, '--json'], async () => JSON.stringify(github(fields)));
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  return JSON.parse(result.stdout);
+}
+
+it('makes one fixed query and highlights a newer comment across repositories without claiming a reproduction', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(demo.asOf) });
+  const calls = [];
+  const referenced = {
+    repository: { nameWithOwner: 'other/project' }, number: 17, state: 'OPEN', updatedAt: issue.updatedAt,
+    comments: { nodes: [{ createdAt: issue.commentAt, body: privateData }] }, title: privateData,
+  };
+  const payload = github({
+    body: privateData, title: privateData,
+    closingIssuesReferences: page({ ...referenced, number: 9, updatedAt: pr.updatedAt, comments: { nodes: [] } }, referenced),
+  });
+  const result = await cli([target, '--json'], async (args) => {
+    calls.push(args);
+    return JSON.stringify(payload);
+  });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(calls.length, 1);
+  const [args] = calls;
+  assert.deepEqual(args.slice(0, 5), ['api', 'graphql', '--hostname', 'github.com', '-f']);
+  assert.deepEqual(args.slice(6), ['-f', 'owner=Example', '-f', 'repo=Widget', '-F', 'number=42']);
+  assert.match(args[5], /^query=query CatchUp\(/);
+  for (const field of ['headRefOid', 'baseRefOid', 'reviewDecision', 'reviewThreads(first: 50)',
+    'statusCheckRollup', 'closingIssuesReferences(first: 10)', 'comments(last: 1)']) assert.ok(args[5].includes(field));
+  assert.doesNotMatch(args[5], /mutation|search|body|title|logs|Example|Widget/);
+  assert.ok(!result.stdout.includes(privateData));
+  const brief = JSON.parse(result.stdout);
+  assert.equal(brief.source, 'github');
+  assert.equal(brief.id, 'example/widget#42');
+  assert.equal(brief.snapshot.asOf, new Date(demo.asOf).toISOString());
+  assert.equal(brief.snapshot.prs[0].headOid, pr.headOid);
+  assert.equal(brief.snapshot.prs[0].baseOid, pr.baseOid);
+  assert.deepEqual(brief.newerIssues, ['other/project#17']);
+  assert.match(brief.outside, /other\/project#17 OPEN new comment/);
+  assert.equal(brief.decision, 'UNKNOWN');
+  assert.match(brief.next, /Read other\/project#17/);
+  assert.deepEqual(buildCatchUp(brief.snapshot, 'input'), { ...brief, source: 'input' });
+  brief.snapshot.issues[1].reproduction = true;
+  assert.equal(buildCatchUp(brief.snapshot, 'input').decision, 'CONTINUE');
+});
+
+it('does not upgrade missing or truncated GitHub evidence, mismatched checks or a quiet PR to ready', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(demo.asOf) });
+  const partial = { nodes: [], pageInfo: { hasNextPage: true } };
+  for (const change of [
+    { reviewThreads: partial }, { reviewThreads: page({}) }, { reviewDecision: undefined }, { reviewDecision: null },
+    { reviewThreads: page({ isResolved: false, isOutdated: true }) },
+    { closingIssuesReferences: partial }, { closingIssuesReferences: null }, { commits: { nodes: [] } },
+    { commits: { nodes: [{ commit: { oid: pr.headOid, statusCheckRollup: null } }] } },
+    { isDraft: undefined }, { mergeStateStatus: 'BEHIND' }, { mergeable: 'UNKNOWN' },
+  ]) assert.equal((await live(change)).decision, 'UNKNOWN', JSON.stringify(change));
+  const stale = await live({ commits: { nodes: [{ commit: { oid: other, statusCheckRollup: { state: 'FAILURE' } } }] } });
+  assert.equal(stale.ciState, 'STALE');
+  assert.equal(stale.decision, 'UNKNOWN');
+  assert.equal((await live({ reviewThreads: page({ isResolved: false, isOutdated: false }) })).decision, 'REVISE');
+  assert.equal((await live({ reviewDecision: 'CHANGES_REQUESTED' })).decision, 'REVISE');
+  assert.equal((await live({ reviewDecision: 'REVIEW_REQUIRED' })).decision, 'WAIT');
+  assert.equal((await live({ isDraft: true })).decision, 'WAIT');
+  assert.equal((await live({ state: 'MERGED' })).decision, 'ALREADY_HANDLED');
+});
+
+it('rejects unsafe targets and mixed modes before any GitHub call', async () => {
+  let calls = 0;
+  for (const args of [
+    [], ['42'], ['https://github.com/example/widget/pull/42'], ['a/b#0'], ['a/b#01'], ['a/b#2147483648'],
+    ['-f'], ['@secrets/repo#1'], ['a/..#1'], ['x/y/z#1'], ['a/b#1\n'], ['a/b#1&cmd'], ['a/$HOME#4'],
+    ['a-/' + privateData + '#9'], [target, target], [target, '--demo'], [target, '--input', file], ['--input'],
+    [target, '--db', privateData], [target, '--simulate', 'merge'], [target, '--json'], ['--' + privateData],
+    ['--demo', '--demo'], ['--demo', '--input', file],
+  ]) {
+    const result = await cli([...args, '--json'], async () => { calls++; });
+    assert.equal(result.exit, 1, JSON.stringify(args));
+    assert.equal(result.stdout, '');
+    assert.equal(JSON.parse(result.stderr).error.code, 'USAGE');
+    assert.ok(!result.stderr.includes(privateData));
+  }
+  assert.equal(calls, 0);
+});
+
+it('fails closed on gh errors, wrong identity, corrupt responses and untrusted values without dumping them', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(demo.asOf) });
+  const wrongRepo = github();
+  wrongRepo.data.repository.nameWithOwner = 'other/widget';
+  for (const value of [
+    new Error('gh stderr ' + privateData), privateData, JSON.stringify(github()) + ' '.repeat(1024 * 1024),
+    { ...github(), errors: [{ message: privateData }] }, { data: { repository: null } }, wrongRepo,
+    github({ number: 43 }), github({ state: 'OPEN\n' + privateData }), github({ headRefOid: 'a'.repeat(12) }),
+    github({ baseRefOid: null }), github({ updatedAt: '2026-02-31T00:00:00Z' }), github({ reviewDecision: privateData }),
+    github({ closingIssuesReferences: page({ repository: { nameWithOwner: privateData }, number: 1, comments: { nodes: [] } }) }),
+  ]) {
+    const result = await cli([target, '--json'], async () => {
+      if (value instanceof Error) throw value;
+      return typeof value === 'string' ? value : JSON.stringify(value);
+    });
+    assert.equal(result.exit, 1);
+    assert.equal(result.stdout, '');
+    assert.ok(!result.stderr.includes(privateData));
+    assert.equal(JSON.parse(result.stderr).error.code, value instanceof Error ? 'GITHUB_READ' : 'GITHUB_RESPONSE');
+  }
 });
