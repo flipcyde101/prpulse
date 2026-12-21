@@ -109,7 +109,8 @@ function repairJob(pr, status, evidence, simulation, profile) {
   };
 }
 
-function queueItem(pr, simulation, profile) {
+// A single assessment has no ranking, simulation side effects or job plan.
+export function assessRecovery(pr, simulation) {
   // An unsuccessful simulation has no paths. Never fall back to snapshot
   // claims about a clean merge, conflicts or changed files in that case.
   const { changedFiles = null, upstreamFiles = null, conflictFiles = null, ...details } = simulation ?? pr;
@@ -122,13 +123,19 @@ function queueItem(pr, simulation, profile) {
     changedFiles, upstreamFiles, overlapFiles, conflictFiles,
   };
   const [status, reason] = classify(pr, evidence, simulation);
+  return { status, reason, evidence, simulation: simulation ? details : null };
+}
+
+function queueItem(pr, simulation, profile) {
+  const assessment = assessRecovery(pr, simulation);
+  const { status, evidence } = assessment;
   const priority = {
     tier: TIER[status], response: RESPONSE[pr.latestResponse?.kind ?? 'NONE'], review: REVIEW[pr.reviewDecision],
   };
   const job = repairJob(pr, status, evidence, simulation, profile);
   return {
     id: pr.id, repo: pr.repo, number: pr.number, baseOid: pr.baseOid, headOid: pr.headOid,
-    priority, status, reason, evidence, simulation: simulation ? details : null, job,
+    priority, ...assessment, job,
   };
 }
 
