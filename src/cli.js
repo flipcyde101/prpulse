@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { formatActionsEvidence, readActionsEvidence } from './actions-evidence.js';
 import { buildBrief, formatBriefText } from './brief.js';
+import { formatCatchUp, readCatchUp } from './catch-up/index.js';
 import { findPr, listLabReceipts, listPrs, openDatabase, saveLabReceipts } from './db.js';
 import { formatPrTable, formatSyncSummary } from './format.js';
 import { readLabReceipts } from './lab-receipts.js';
@@ -19,6 +20,9 @@ Usage:
   prpulse sync [options]                 Fetch open PRs, scan local repos, and update SQLite cache
   prpulse list [options]                 Print prioritized table of synced PRs
   prpulse brief <pr-number-or-url>       Generate an agent-ready rework/conflict brief
+  prpulse catch-up owner/repo#number     Read one GitHub PR and its linked issues
+  prpulse catch-up --input <file>        Decide whether to resume one PR offline
+  prpulse catch-up --demo                Try the four-line catch-up brief
   prpulse recovery --input <file>        Rank offline PRs and plan isolated repairs
   prpulse recovery --demo                Try the bundled recovery snapshot
   prpulse lab-import <run-name...>       Import verified terminal lab receipts
@@ -40,6 +44,11 @@ Commands & Options:
   brief <pr-number-or-url>
     --db <path>            Override SQLite database path
     --json                 Output structured brief as JSON
+
+  catch-up
+    --input <file>         One local version 1 catch-up snapshot
+    --demo                 Use the bundled example
+    --json                 Output the decision and reusable evidence
 
   recovery
     --input <file>         Version 1 recovery snapshot under the working directory
@@ -106,8 +115,8 @@ export async function runCli(
       },
     });
   } catch (err) {
-    if (argv[0] === 'recovery') {
-      return recoveryFailure(new RecoveryError('USAGE', 'Check recovery options with prpulse recovery --help.'),
+    if (argv[0] === 'recovery' || argv[0] === 'catch-up') {
+      return recoveryFailure(new RecoveryError('USAGE', `Check ${argv[0]} options with prpulse ${argv[0]} --help.`),
         argv.includes('--json'), stderr);
     }
     stderr.write(`Error: ${err.message}\n\n${HELP_TEXT}`);
@@ -127,6 +136,21 @@ export async function runCli(
   }
 
   const [command, ...rest] = positionals;
+
+  if (command === 'catch-up') {
+    try {
+      const options = parsed.tokens.filter((token) => token.kind === 'option').map((token) => token.name);
+      if (options.length !== new Set(options).size || options.some((name) => !['input', 'demo', 'json'].includes(name))) {
+        throw new RecoveryError('USAGE', 'Use only catch-up options, once each. See prpulse catch-up --help.');
+      }
+      const result = await readCatchUp(values, rest, execGh);
+      stdout.write((values.json ? JSON.stringify(result, null, 2) : formatCatchUp(result)) + '\n');
+      return 0;
+    } catch (err) {
+      return recoveryFailure(err instanceof RecoveryError ? err :
+        new RecoveryError('CATCH_UP_ERROR', 'Check the supplied evidence and retry.'), values.json, stderr);
+    }
+  }
 
   if (command === 'recovery') {
     try {

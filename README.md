@@ -98,6 +98,72 @@ prpulse brief https://github.com/owner/repo/pull/42 --json
 
 `--projects-dir` defaults to the `PRPULSE_PROJECTS_DIR` environment variable, or the current directory when that is unset. `sync` reads at most 100 open PRs. The cache is a SQLite file at `~/.prpulse/prpulse.db`; override it with `--db <path>` or the `PRPULSE_DB` environment variable.
 
+## Catch up on one PR
+
+Use `prpulse catch-up 'owner/repo#42'` for one GitHub PR. Add `--json` to any
+form for the full commit IDs and reusable evidence. The two offline forms work
+without GitHub access.
+
+```powershell
+node bin/prpulse.js catch-up --demo
+node bin/prpulse.js catch-up --input src/catch-up/demo.json --json
+```
+
+```text
+REVISE  example/widget#42 | The API changed. Rebasing alone cannot address it.
+Outside  example/widget#17 OPEN new reproduction 2026-12-20T11:00:00Z | after PR activity 2026-12-10T09:00:00Z
+Proof  demo 2026-12-20T12:00:00Z | OPEN CLEAN | head cccccccccccc base aaaaaaaaaaaa | CI SUCCESS | review APPROVED (0 unresolved)
+Gap  The old approach needs review. | Next  Compare the proposed fix with the current API.
+```
+
+The live form makes one read-only `gh api graphql` query to github.com with
+a 15-second timeout and a 1 MiB response limit. It checks the PR, both tips,
+the last commit's CI rollup, up to 50 review threads and 10 closing issues.
+It reads only the latest comment time per issue. A newer comment prompts
+inspection. Use the offline input to mark a confirmed reproduction.
+Partial pages and unresolved reviews on outdated diffs leave gaps. No form
+scans a queue, opens SQLite, runs Git, creates jobs or changes a PR.
+
+### Catch-up contract v1
+
+Choose one of `owner/repo#number`, `--input <file>` or `--demo`. Targets and
+linked IDs use a number from 1 to 2147483647 with no leading zeros.
+To add context offline, take the `snapshot` object from `--json` or copy the
+[demo](./src/catch-up/demo.json). Use a local UTF-8 JSON file up to 1 MiB under
+the working directory without links. Each object must have unique field names
+after decoding JSON escapes. Decisions apply as of the capture time.
+
+Required fields are `schemaVersion` set to `1`, UTC `asOf` and `prs` containing
+exactly one [Recovery Manager PR](#prepare-a-snapshot). Use full commit IDs and
+UTC times ending in `Z`. The only additional top-level fields are optional.
+
+| Field | Values |
+| --- | --- |
+| `isDraft`, `mergeStateStatus` | Boolean and one of `CLEAN`, `BEHIND`, `BLOCKED`, `DIRTY`, `DRAFT`, `HAS_HOOKS`, `UNKNOWN`, `UNSTABLE`. |
+| `ci` | Object with `headOid` and `state` of `SUCCESS`, `FAILURE`, `ERROR`, `PENDING`, `EXPECTED` or `NONE`. |
+| `unresolvedThreads` | Integer from 0 to 50. Omit if incomplete. |
+| `issues` | Up to 10 distinct objects with `id`, `state` (`OPEN` or `CLOSED`), `updatedAt` and optional `commentAt`. Set `reproduction` to `true` only for a verified reproduction in that comment. An empty list means none reported. Omission means unknown. |
+| `intent` | Object with `headOid`, `baseOid`, `checkedAt` and `kind` of `CURRENT`, `DESIGN_CHANGED`, `API_CHANGED`, `HOLD`, `DECLINED`, `COMPETING_OPEN` or `VERIFIED_REPLACEMENT`. Only `COMPETING_OPEN` requires and accepts `otherPr`, a different PR ID. |
+
+Intent goes stale when either tip differs or PR or issue activity follows
+`checkedAt`. Use `VERIFIED_REPLACEMENT` only after confirming the PR's
+`supersededBy` commit covers the requirement on that base. PRpulse relies on
+this supplied assessment. An open alternative or a commit ID alone cannot
+establish replacement.
+
+Exit 0 returns a brief. JSON includes `schemaVersion` 1, `source` (`github`,
+`input` or `demo`), `id`, `decision` (`CONTINUE`, `REVISE`, `WAIT`,
+`ALREADY_HANDLED` or `UNKNOWN`), text fields `why`, `outside`, `gap` and `next`,
+and the input `snapshot`. `newerIssues` lists IDs updated after the PR, newest
+first, or `null` for incomplete coverage. `ciState` reports the rollup, `STALE`
+for another head or `UNKNOWN` if missing. `intentStatus` is `CURRENT`, `STALE`
+or `MISSING`. `CONTINUE` means investigate further. Merge readiness remains
+unverified and `shipped` stays `UNKNOWN` even after a merge.
+
+Exit 1 with `--json` writes only `schemaVersion` 1 and `error` with `code` and
+`message` to stderr. Codes are `USAGE`, `INPUT_ERROR`, `INVALID_SNAPSHOT`,
+`GITHUB_READ`, `GITHUB_RESPONSE` and `CATCH_UP_ERROR`.
+
 ## Recovery Manager
 
 Use `recovery` to decide which stalled PRs still warrant work. It reads a versioned

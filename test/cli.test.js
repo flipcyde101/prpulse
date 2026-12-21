@@ -217,9 +217,11 @@ describe('cli', () => {
     const files = ['package.json', 'README.md', 'LICENSE'];
 
     for (const dir of dirsToCheck) {
-      const entries = await fs.readdir(path.join(projectRoot, dir));
+      const entries = await fs.readdir(path.join(projectRoot, dir), { recursive: true, withFileTypes: true });
       for (const entry of entries) {
-        files.push(path.join(dir, entry));
+        if (entry.isFile()) {
+          files.push(path.relative(projectRoot, path.join(entry.parentPath, entry.name)));
+        }
       }
     }
 

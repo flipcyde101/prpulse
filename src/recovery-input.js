@@ -51,11 +51,11 @@ export function recoveryPath(value) {
   return current;
 }
 
-function check(ok, where) {
+export function check(ok, where) {
   if (!ok) throw new RecoveryError('INVALID_SNAPSHOT', 'Invalid recovery snapshot at ' + where + '.');
 }
 
-function fields(value, keys, where) {
+export function fields(value, keys, where) {
   check(value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).every((key) => keys.includes(key)), where);
 }
@@ -65,7 +65,7 @@ function list(items, where, limit = 100) {
   return items;
 }
 
-function timestamp(value, where) {
+export function timestamp(value, where) {
   try {
     return completionTime(value);
   } catch {
@@ -78,7 +78,7 @@ function repository(value, where) {
   return value.toLowerCase();
 }
 
-function commit(value, where) {
+export function commit(value, where) {
   const oid = normalizeCommit(value);
   check(oid && !/^0+$/.test(oid), where + ' (expected full commit ID)');
   return oid;
@@ -179,18 +179,20 @@ export function parseRecoverySnapshot(input) {
   return { asOf, prs, verification };
 }
 
-export function readRecoverySnapshot(file) {
-  let data;
+export function readSnapshotFile(file, demo, parse = JSON.parse) {
   try {
     // The bundled demo is fixed at install time and needs no workspace access.
-    const source = file === undefined ? new URL('../examples/recovery.json', import.meta.url) : recoveryPath(file);
+    const source = file === undefined ? demo : recoveryPath(file);
     const stat = fs.lstatSync(source);
     if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error();
     const bytes = fs.readFileSync(source);
     if (bytes.length > MAX_BYTES) throw new Error();
-    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new RecoveryError('INPUT_ERROR', 'Supply a readable UTF-8 JSON file up to 1 MiB under the working directory without links.');
   }
-  return parseRecoverySnapshot(data);
+}
+
+export function readRecoverySnapshot(file) {
+  return parseRecoverySnapshot(readSnapshotFile(file, new URL('../examples/recovery.json', import.meta.url)));
 }
